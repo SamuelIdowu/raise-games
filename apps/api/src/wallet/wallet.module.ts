@@ -7,14 +7,20 @@ import { RealtimeCoreModule } from '../realtime/realtime-core.module';
 import { FlagsService } from './flags.service';
 import { MockProviderAdapter } from './mock-provider.adapter';
 import { ProviderRegistry } from './provider.registry';
+import { PayoutsService } from './payouts.service';
 import { ReconciliationService } from './reconciliation.service';
+import { WalletAccountController } from './wallet-account.controller';
+import { WalletAccountService } from './wallet-account.service';
 import { LimitsController, WebhooksController } from './wallet.controller';
 import { WALLET_EVENT_TYPES, WalletService } from './wallet.service';
 
-/** Sprint 13: ledger, wallet provider port, stake limits, responsible-gaming settings. */
+/**
+ * Sprint 13: ledger, wallet provider port, stake limits, responsible-gaming settings.
+ * Sprint 18: player wallet reads and the payout (dispute-window) job.
+ */
 @Module({
   imports: [AuthModule, RealtimeCoreModule],
-  controllers: [WebhooksController, LimitsController],
+  controllers: [WebhooksController, LimitsController, WalletAccountController],
   providers: [
     LedgerService,
     LedgerJobs,
@@ -23,8 +29,17 @@ import { WALLET_EVENT_TYPES, WalletService } from './wallet.service';
     ProviderRegistry,
     WalletService,
     ReconciliationService,
+    PayoutsService,
+    WalletAccountService,
   ],
-  exports: [LedgerService, FlagsService, ProviderRegistry, WalletService, ReconciliationService],
+  exports: [
+    LedgerService,
+    FlagsService,
+    ProviderRegistry,
+    WalletService,
+    ReconciliationService,
+    PayoutsService,
+  ],
 })
 export class WalletModule implements OnModuleInit {
   constructor(

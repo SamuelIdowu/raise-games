@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { Queue, Worker } from 'bullmq';
 import Redis from 'ioredis';
 import { env } from '../config/env.instance';
+import { PayoutsService } from '../wallet/payouts.service';
 import { LedgerService } from './ledger.service';
 
 export const LEDGER_QUEUE = 'ledger-checks';
@@ -11,6 +12,9 @@ export const LEDGER_QUEUE = 'ledger-checks';
  * zero"; alert contract for M4: a `ledger.imbalance` error log line). The job scheduler is
  * keyed, so several API instances still produce one run. LEDGER_JOBS_DISABLED=true skips
  * it (tests call `LedgerService.checkInvariants` directly).
+ *
+ * Sprint 18: `payout-due` runs every 5 minutes and moves winnings whose dispute window
+ * has closed from pending to available (`PayoutsService.releaseDue`).
  */
 @Injectable()
 export class LedgerJobs implements OnModuleInit, OnModuleDestroy {
@@ -19,7 +23,10 @@ export class LedgerJobs implements OnModuleInit, OnModuleDestroy {
   private worker: Worker | null = null;
   private connection: Redis | null = null;
 
-  constructor(private readonly ledger: LedgerService) {}
+  constructor(
+    private readonly ledger: LedgerService,
+    private readonly payouts: PayoutsService,
+  ) {}
 
   async onModuleInit(): Promise<void> {
     if (process.env.LEDGER_JOBS_DISABLED === 'true') return;
@@ -32,9 +39,14 @@ export class LedgerJobs implements OnModuleInit, OnModuleDestroy {
       await this.connection.connect();
       this.queue = new Queue(LEDGER_QUEUE, { connection: this.connection });
       await this.queue.upsertJobScheduler('net-zero', { pattern: '0 2 * * *', tz: 'Africa/Lagos' });
+      await this.queue.upsertJobScheduler('payout-due', { every: 5 * 60_000 });
       this.worker = new Worker(
         LEDGER_QUEUE,
-        async (job) => (job.name === 'net-zero' ? this.ledger.checkInvariants() : null),
+        async (job) => {
+          if (job.name === 'net-zero') return this.ledger.checkInvariants();
+          if (job.name === 'payout-due') return this.payouts.releaseDue();
+          return null;
+        },
         { connection: this.connection, concurrency: 1 },
       );
       this.worker.on('failed', (job, err) =>

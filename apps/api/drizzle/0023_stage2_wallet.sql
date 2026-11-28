@@ -28,4 +28,4 @@ ALTER TABLE "ledger_transactions" ADD CONSTRAINT "ledger_transactions_kind_ck" C
 ALTER TABLE "payout_releases" ADD CONSTRAINT "payout_releases_status_ck" CHECK ("status" IN ('pending', 'paid', 'cancelled'));--> statement-breakpoint
 ALTER TABLE "payout_releases" ADD CONSTRAINT "payout_releases_amount_ck" CHECK ("amount_minor" > 0);--> statement-breakpoint
 ALTER TABLE "payout_releases" ADD CONSTRAINT "payout_releases_currency_ck" CHECK ("currency" ~ '^[A-Z]{3}$');--> statement-breakpoint
-ALTER TABLE "payout_releases" ADD CONSTRAINT "payout_releases_paid_ck" CHECK (("status" = 'paid') = ("payout_transaction_id" IS NOT NULL));
+ALTER TABLE "payout_releases" ADD CONSTRAINT "payout_releases_paid_ck" CHECK ("status" <> 'paid' OR "payout_transaction_id" IS NOT NULL);

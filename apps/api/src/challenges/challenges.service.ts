@@ -338,6 +338,15 @@ export class ChallengesService {
             .insert(schema.challengeTargets)
             .values(groupIds.map((userId) => ({ challengeId: id, userId, createdAt: now })));
         }
+        // Sprint 18: the poster's stake is held now, in this transaction, so an open
+        // challenge is always backed by money. A short balance refuses the create (409).
+        await this.wallet.holdStake(tx, {
+          challengeId: id,
+          matchId: null,
+          userId: posterId,
+          currency: input.currency ?? 'NGN',
+          amountMinor: input.stakeAmountMinor ?? 0,
+        });
         await tx.insert(schema.outboxEvents).values({
           id: uuidv7(),
           type: 'challenge.created',
@@ -611,6 +620,25 @@ export class ChallengesService {
           createdAt: now,
         },
       ]);
+
+      // Sprint 18: both stakes are held before the match commits. The poster's normally
+      // exists since create (this only attaches the match); the acceptor's is placed now,
+      // and a short balance rolls the whole accept back (409 insufficient_balance).
+      await this.wallet.holdStake(tx, {
+        challengeId,
+        matchId,
+        userId: c.posterId,
+        currency: c.currency,
+        amountMinor: c.stakeAmountMinor,
+        shortMessage: 'The poster can no longer cover this stake.',
+      });
+      await this.wallet.holdStake(tx, {
+        challengeId,
+        matchId,
+        userId: acceptorId,
+        currency: c.currency,
+        amountMinor: c.stakeAmountMinor,
+      });
 
       const { userAId, userBId } = canonicalPair(c.posterId, acceptorId);
       await tx
