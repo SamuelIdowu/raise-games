@@ -1,7 +1,7 @@
 // Keep-awake ping for free staging (decision 0008, docs/runbooks/staging-free.md).
 //
-// Render's free web service sleeps after 15 minutes without traffic and Koyeb's free instance
-// after an hour. A sleeping API also stops its background jobs (expiry sweeper, outbox relay,
+// Render's free web services (the web app and the API) sleep after 15 minutes without
+// traffic. A sleeping API also stops its background jobs (expiry sweeper, outbox relay,
 // alerts), so staging would stop behaving like the real thing. This Worker runs on a
 // Cloudflare cron trigger (free plan) and requests each URL in TARGETS.
 //
