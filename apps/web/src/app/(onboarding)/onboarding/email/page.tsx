@@ -4,10 +4,10 @@ import { Suspense, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth, useClerk, useSignIn, useSignUp } from '@clerk/nextjs';
 import { isClerkAPIResponseError } from '@clerk/nextjs/errors';
-import { ApiError, authApi, setTokens } from '@raise/api-client';
-import { Banner, Button, ButtonLink, Input, OtpInput } from '@/components/ui';
+import { ApiError, authApi, betaApi, setTokens } from '@raise/api-client';
+import { Banner, Button, Input, OtpInput } from '@/components/ui';
+import { CLERK_ENABLED, rememberNext } from '@/lib/sign-in';
 
-const CLERK_ENABLED = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
 const RESEND_SECONDS = 30;
 
 /**
@@ -17,16 +17,7 @@ const RESEND_SECONDS = 30;
  * the OTP flow's: consent, then username, games and game IDs.
  */
 export default function EmailSignInPage() {
-  if (!CLERK_ENABLED) {
-    return (
-      <div className="mx-auto max-w-md px-4 py-8 space-y-4">
-        <Banner variant="system">Email sign-in isn’t available yet. Use your phone number.</Banner>
-        <ButtonLink href="/onboarding/phone" fullWidth>
-          Sign in with phone
-        </ButtonLink>
-      </div>
-    );
-  }
+  if (!CLERK_ENABLED) return <ToPhone />;
   return (
     <Suspense fallback={<Status>Loading…</Status>}>
       <EmailAuth />
@@ -51,6 +42,23 @@ function EmailAuth() {
   const [verifying, setVerifying] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(0);
+  const [inviteOnly, setInviteOnly] = useState(false);
+  const [invite, setInvite] = useState('');
+
+  // Email is the default sign-in, so it keeps where the player was going (`?next=`) and asks
+  // for a closed-beta invite code, as the phone step does.
+  useEffect(() => {
+    rememberNext(window.location.search);
+    betaApi
+      .status()
+      .then((s) => setInviteOnly(s.inviteOnly))
+      .catch(() => undefined);
+  }, []);
+
+  /** The invite is redeemed by the API when the account is created (useRaiseSession). */
+  const keepInvite = () => {
+    if (invite.trim()) sessionStorage.setItem('onboarding_invite', invite.trim());
+  };
 
   useEffect(() => {
     if (resendSeconds <= 0) return;
@@ -68,6 +76,7 @@ function EmailAuth() {
       return;
     }
     setSending(true);
+    keepInvite();
     try {
       const signInAttempt = await signIn.emailCode.sendCode({ emailAddress: address });
       if (!signInAttempt.error) {
@@ -137,6 +146,7 @@ function EmailAuth() {
   const withGoogle = async () => {
     setError('');
     setGoogleLoading(true);
+    keepInvite();
     const started = await signIn.sso({
       strategy: 'oauth_google',
       redirectUrl: '/onboarding/email',
@@ -248,6 +258,18 @@ function EmailAuth() {
             helper="We'll email you a 6-digit code"
           />
 
+          {inviteOnly ? (
+            <Input
+              label="Invite code"
+              placeholder="ABCD 2345"
+              value={invite}
+              onChange={(e) => setInvite(e.target.value)}
+              autoComplete="off"
+              autoCapitalize="characters"
+              helper="RAISE is in a closed beta. New players need an invite code. Already have an account? Leave this empty."
+            />
+          ) : null}
+
           {/* Clerk's bot check for new sign-ups renders here when it is needed. */}
           <div id="clerk-captcha" className="mx-auto max-w-[300px]" />
 
@@ -262,6 +284,7 @@ function EmailAuth() {
       </div>
 
       <p className="mt-6 text-center text-body-sm">
+        {/* `next` is already saved for this tab, so the phone step returns there too. */}
         <a href="/onboarding/phone" className="font-semibold text-accent hover:underline">
           Use your phone number instead
         </a>
@@ -343,6 +366,15 @@ function raiseMessage(err: unknown): string {
     return err.message;
   }
   return err instanceof Error ? err.message : 'Sign-in failed. Try again.';
+}
+
+/** Without a Clerk key there is no email sign-in: go straight to the phone step, keeping `?next=`. */
+function ToPhone() {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace('/onboarding/phone' + window.location.search);
+  }, [router]);
+  return <Status>Loading…</Status>;
 }
 
 function Status({ children }: { children: React.ReactNode }) {

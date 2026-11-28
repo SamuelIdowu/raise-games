@@ -16,6 +16,7 @@ import {
   type PixelIconName,
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
+import { SIGN_IN_PATH } from '@/lib/sign-in';
 
 const GAMES = ['eFootball', 'Call of Duty: Mobile', 'PUBG Mobile'];
 
@@ -207,7 +208,7 @@ export default function LandingPage() {
             and every result is settled with proof.
           </p>
           <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-            <ButtonLink href="/onboarding/phone" arrow>
+            <ButtonLink href={SIGN_IN_PATH} arrow>
               Start playing now!
             </ButtonLink>
             <ButtonLink href="/leaderboard" variant="secondary" arrow>
@@ -311,7 +312,7 @@ export default function LandingPage() {
           eyebrow="Free to play"
           title="Get started now!"
           action={
-            <ButtonLink href="/onboarding/phone" variant="white" arrow>
+            <ButtonLink href={SIGN_IN_PATH} variant="white" arrow>
               Create free account
             </ButtonLink>
           }
@@ -345,7 +346,7 @@ export default function LandingPage() {
               Your rating, record and reputation are public, so you always know who you are about to
               play.
             </p>
-            <ButtonLink href="/onboarding/phone" arrow>
+            <ButtonLink href={SIGN_IN_PATH} arrow>
               Start playing now!
             </ButtonLink>
           </div>
@@ -405,7 +406,7 @@ export default function LandingPage() {
             accepts, the match room opens and the clock starts.
           </p>
           <div className="mt-7 flex justify-center">
-            <ButtonLink href="/onboarding/phone" variant="white" arrow>
+            <ButtonLink href={SIGN_IN_PATH} variant="white" arrow>
               Create free account
             </ButtonLink>
           </div>

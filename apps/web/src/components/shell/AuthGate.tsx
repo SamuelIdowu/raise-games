@@ -2,10 +2,11 @@
 
 import { useEffect } from 'react';
 import { isAuthenticated, setSessionExpiredHandler } from '@raise/api-client';
+import { signInHref } from '@/lib/sign-in';
 
 function toSignIn() {
   const here = window.location.pathname + window.location.search;
-  window.location.replace('/onboarding/phone?next=' + encodeURIComponent(here));
+  window.location.replace(signInHref(here));
 }
 
 /**
