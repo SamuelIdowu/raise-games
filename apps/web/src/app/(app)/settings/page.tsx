@@ -13,6 +13,14 @@ function maskPhone(phone: string): string {
   return m ? `+234 ${m[1]} *** ${m[2]}` : phone.replace(/\d(?=\d{4})/g, '*');
 }
 
+function signInLabel(methods: ('phone' | 'clerk')[]): string {
+  const phone = methods.includes('phone');
+  const clerk = methods.includes('clerk');
+  if (phone && clerk) return 'Phone code, email or Google';
+  if (clerk) return 'Email or Google';
+  return 'Phone code';
+}
+
 /**
  * Account settings (audit B9): who you are signed in as, theme, a link to notification
  * preferences (email, per-type choices, quiet hours live in Inbox), and signing out of this
@@ -85,7 +93,11 @@ export default function SettingsPage() {
           <dt className="label-caps text-fg-subtle">Username</dt>
           <dd className="text-fg">{me?.displayName ?? '—'}</dd>
           <dt className="label-caps text-fg-subtle">Phone</dt>
-          <dd className="tabular text-fg">{me ? maskPhone(me.phone) : '—'}</dd>
+          <dd className="tabular text-fg">
+            {!me ? '—' : me.phone ? maskPhone(me.phone) : 'Not added'}
+          </dd>
+          <dt className="label-caps text-fg-subtle">Sign in with</dt>
+          <dd className="text-fg">{me ? signInLabel(me.signInMethods) : '—'}</dd>
           <dt className="label-caps text-fg-subtle">State</dt>
           <dd className="text-fg">{me?.jurisdictionState ?? 'Not set'}</dd>
         </dl>

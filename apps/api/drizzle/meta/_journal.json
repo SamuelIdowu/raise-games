@@ -155,6 +155,13 @@
       "when": 1795721582992,
       "tag": "0021_group_challenge_targets",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795866028466,
+      "tag": "0022_clerk_users",
+      "breakpoints": true
     }
   ]
 }

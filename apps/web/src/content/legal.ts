@@ -80,7 +80,8 @@ export const PRIVACY_POLICY: LegalDoc = {
     {
       heading: 'What we collect',
       paragraphs: [
-        'Your phone number, to sign you in with a one-time code. Your username, the games you play, your in-game IDs, and optionally your city or campus.',
+        'How you sign in: your phone number, to send you a one-time code, or your email address or Google account. Your username, the games you play, your in-game IDs, and optionally your city or campus.',
+        'If you sign in with email or Google, that sign-in is handled by our authentication provider, Clerk, which stores your email address and sign-in details and may process them outside Nigeria. RAISE receives your confirmed email address and an account identifier.',
         'Optionally, an email address for notifications. We only email it after you confirm it from the link we send.',
         'Your challenges, matches, results, the screenshots you upload as proof, disputes, and the messages you send in match chats (and direct messages, if that feature is on).',
         'Your state of residence, recorded for features that differ by state.',
@@ -139,7 +140,7 @@ export const TERMS_OF_SERVICE: LegalDoc = {
     {
       heading: 'Your account',
       paragraphs: [
-        'You sign in with your own phone number and keep one account. You are responsible for what happens on it.',
+        'You sign in with your own phone number, email address or Google account, and keep one account. You are responsible for what happens on it.',
         `Minimum age and eligibility. ${PENDING}`,
       ],
     },

@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   HttpCode,
+  NotFoundException,
   Patch,
   Post,
   Query,
@@ -14,6 +15,7 @@ import {
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
 import { AccountService } from './account.service';
+import { ClerkAuthService } from './clerk-auth.service';
 import type { FastifyRequest } from 'fastify';
 import { env } from '../config/env.instance';
 import { ZodValidationPipe } from '../shared/zod-validation.pipe';
@@ -22,12 +24,14 @@ import { CurrentUser } from './current-user.decorator';
 import {
   otpRequestSchema,
   otpVerifySchema,
+  clerkSignInSchema,
   refreshSchema,
   logoutSchema,
   updateMeSchema,
   usernameQuerySchema,
   type OtpRequest,
   type OtpVerify,
+  type ClerkSignIn,
   type RefreshRequest,
   type LogoutRequest,
   type UpdateMe,
@@ -44,6 +48,7 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly account: AccountService,
+    private readonly clerk: ClerkAuthService,
   ) {}
 
   @Post('otp/request')
@@ -96,6 +101,29 @@ export class AuthController {
     );
     if (!tokens) throw new UnauthorizedException('Invalid or expired code');
     return tokens;
+  }
+
+  /**
+   * Email-code or Google sign-in: the web app signs in with Clerk, then sends the Clerk
+   * session token here once and gets the same RAISE tokens as `otp/verify`. 404 when Clerk
+   * is not configured.
+   */
+  @Post('clerk')
+  @HttpCode(200)
+  async clerkSignIn(
+    @Body(new ZodValidationPipe(clerkSignInSchema)) body: ClerkSignIn,
+    @Req() req: FastifyRequest,
+  ) {
+    if (!this.clerk.enabled) throw new NotFoundException();
+    await enforceRateLimit(`auth:rate:ip:clerk:${req.ip ?? 'unknown'}`, 30, 10 * 60_000);
+    const ua = Array.isArray(req.headers['user-agent'])
+      ? req.headers['user-agent'][0]
+      : req.headers['user-agent'];
+    return this.clerk.signIn(
+      body.token,
+      { userAgent: ua, ip: req.ip, deviceId: req.headers['x-device-id'] as string | undefined },
+      body.inviteCode,
+    );
   }
 
   @Post('refresh')

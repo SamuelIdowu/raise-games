@@ -47,6 +47,7 @@ import { ObservabilityModule } from './observability/observability.module';
           'req.body.refreshToken',
           'req.body.email',
           'req.body.turnstileToken',
+          'req.body.token',
         ],
       },
     }),
