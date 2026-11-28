@@ -14,7 +14,10 @@ export type NotificationType =
   | 'sanction_applied'
   | 'friend_request'
   | 'friend_accepted'
-  | 'new_direct_message';
+  | 'new_direct_message'
+  | 'deposit_received'
+  | 'winnings_available'
+  | 'withdrawal_update';
 
 export interface NotificationItem {
   id: string;

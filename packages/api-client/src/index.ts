@@ -26,6 +26,7 @@ export { disputesApi } from './disputes';
 export { notificationsApi } from './notifications';
 export { dmApi } from './dm';
 export { betaApi } from './beta';
+export { walletApi, adminWalletApi } from './wallet';
 export { ServerEvents, ClientEvents } from './realtime';
 export type { MeResponse, UpdateMeRequest, UsernameAvailability } from './auth';
 export type { ConsentStatus, AcceptConsentRequest } from './consent';
@@ -121,3 +122,20 @@ export type {
   TrackStatus,
   WaitlistEntry,
 } from './beta';
+export type {
+  AdminWithdrawalDetail,
+  AdminWithdrawalRow,
+  BankAccount,
+  DepositAccount,
+  FeeSchedule,
+  NameMatch,
+  Page,
+  StakeBand,
+  StakeLimitRule,
+  WalletBucket,
+  WalletHistoryItem,
+  WalletSummary,
+  Withdrawal,
+  WithdrawalLimitRule,
+  WithdrawalStatus,
+} from './wallet';

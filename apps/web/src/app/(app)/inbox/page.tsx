@@ -528,6 +528,9 @@ const TYPE_LABELS: Record<NotificationType, string> = {
   friend_request: 'Someone sends you a friend request',
   friend_accepted: 'Your friend request is accepted',
   new_direct_message: 'New direct messages',
+  deposit_received: 'A deposit reaches your wallet',
+  winnings_available: 'Winnings are ready to withdraw',
+  withdrawal_update: 'Your withdrawal changes status',
 };
 
 const toTime = (m: number | null) =>
