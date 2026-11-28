@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { isAuthenticated } from '@raise/api-client';
 import { ButtonLink } from '@/components/ui';
 import { Logo } from './TopNav';
+import { SIGN_IN_PATH } from '@/lib/sign-in';
 
 const LINKS = [
   { href: '/#how-heading', label: 'How it works' },
@@ -54,11 +55,11 @@ export function PublicHeader({ minimal = false }: { minimal?: boolean }) {
               ) : (
                 <>
                   <div className="hidden sm:block">
-                    <ButtonLink href="/onboarding/phone" variant="secondary">
+                    <ButtonLink href={SIGN_IN_PATH} variant="secondary">
                       Sign in
                     </ButtonLink>
                   </div>
-                  <ButtonLink href="/onboarding/phone" arrow>
+                  <ButtonLink href={SIGN_IN_PATH} arrow>
                     Start playing
                   </ButtonLink>
                 </>

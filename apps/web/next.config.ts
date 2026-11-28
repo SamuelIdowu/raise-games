@@ -19,6 +19,25 @@ const POSTHOG = origin(process.env.NEXT_PUBLIC_POSTHOG_HOST, 'https://eu.i.posth
 const TURNSTILE = 'https://challenges.cloudflare.com';
 
 /**
+ * Clerk's Frontend API origin, read from the publishable key (pk_test_/pk_live_ followed by
+ * base64 of "<host>$"). Empty when Clerk is off, so the policy is unchanged without it.
+ */
+function clerkOrigin(key: string | undefined): string {
+  const encoded = key?.match(/^pk_(?:test|live)_(.+)$/)?.[1];
+  if (!encoded) return '';
+  try {
+    const host = Buffer.from(encoded, 'base64').toString('utf8').replace(/\$$/, '');
+    return /^[a-z0-9.-]+$/i.test(host) ? `https://${host}` : '';
+  } catch {
+    return '';
+  }
+}
+const CLERK = clerkOrigin(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
+// Clerk's own scripts and API, and the avatars its widget shows (email and Google sign-in).
+const CLERK_SRC = CLERK ? ` ${CLERK}` : '';
+const CLERK_IMG = CLERK ? ' https://img.clerk.com' : '';
+
+/**
  * Security headers (Sprint 0 audit). The app uses Cache Components / partial
  * prerendering, which the Next.js CSP guide says cannot use nonces, so this is the
  * guide's "without nonces" policy, narrowed to the origins above.
@@ -26,12 +45,14 @@ const TURNSTILE = 'https://challenges.cloudflare.com';
  */
 const csp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''} ${TURNSTILE}`,
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''} ${TURNSTILE}${CLERK_SRC}`,
   "style-src 'self' 'unsafe-inline'",
-  `img-src 'self' blob: data: ${STORAGE}`,
+  `img-src 'self' blob: data: ${STORAGE}${CLERK_IMG}`,
   "font-src 'self'",
-  `connect-src 'self' ${API} ${API_WS} ${STORAGE} ${POSTHOG}${isDev ? ' ws://localhost:*' : ''}`,
-  `frame-src ${TURNSTILE}`,
+  `connect-src 'self' ${API} ${API_WS} ${STORAGE} ${POSTHOG}${CLERK_SRC}${isDev ? ' ws://localhost:*' : ''}`,
+  `frame-src ${TURNSTILE}${CLERK_SRC}`,
+  // Clerk runs its session refresh in a blob: worker; without Clerk, default-src applies.
+  ...(CLERK ? ["worker-src 'self' blob:"] : []),
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

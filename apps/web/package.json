@@ -17,6 +17,7 @@
     "test:e2e": "playwright test -c playwright.app.config.ts"
   },
   "dependencies": {
+    "@clerk/nextjs": "^7.10.10",
     "@raise/api-client": "workspace:*",
     "@raise/game-configs": "workspace:*",
     "@raise/schemas": "workspace:*",

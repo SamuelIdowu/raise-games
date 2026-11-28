@@ -57,9 +57,13 @@ export const RULING_TEMPLATES = [
 export type QueueState = 'unassigned' | 'assigned' | 'awaiting_info' | 'resolved';
 
 /** Masks a phone for display: +234 *** *** 1234 (data minimisation, Sprint 12 audit). */
-export function maskPhone(phone: string): string {
+export function maskPhone(phone: string | null): string {
+  // Players who signed up with email or Google (Clerk) have no number.
+  if (!phone) return NO_PHONE;
   return phone.length > 4 ? `${phone.slice(0, 4)} *** *** ${phone.slice(-4)}` : '***';
 }
+
+export const NO_PHONE = 'No phone (email sign-in)';
 
 function queueStateOf(status: string, assignedToId: string | null): QueueState {
   if (status === 'ruled' || status === 'final') return 'resolved';
@@ -537,8 +541,14 @@ export class AdminService {
     const conds: SQL[] = [isNull(u.deletedAt)];
     if (q.q) {
       const term = q.q.trim();
-      // Usernames by substring; phones only by the full number (no partial phone probing).
-      conds.push(or(ilike(u.displayName, `%${escapeLike(term)}%`), eq(u.phone, term))!);
+      // Usernames by substring; phones and emails only in full (no partial probing).
+      conds.push(
+        or(
+          ilike(u.displayName, `%${escapeLike(term)}%`),
+          eq(u.phone, term),
+          sql`lower(${u.email}) = ${term.toLowerCase()}`,
+        )!,
+      );
     }
     const cursor = decodeCursor(q.cursor, cursorSchemas.id);
     if (cursor) conds.push(sql`${u.id} > ${cursor.id}`);
@@ -638,6 +648,7 @@ export class AdminService {
       .from(schema.users)
       .where(eq(schema.users.id, userId));
     if (!u) throw new NotFoundException('Player not found');
+    if (!u.phone) throw new NotFoundException('This player signed up with email and has no phone');
     await this.audit(me, 'user.phone_revealed', 'user', userId, { why });
     return { phone: u.phone };
   }

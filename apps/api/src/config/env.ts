@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+/** `KEY=` in an env file means "not set", not an empty value that fails validation. */
+function blankAsUnset<T extends z.ZodTypeAny>(schema: T) {
+  return z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), schema);
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'staging', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().positive().default(3001),
@@ -93,6 +98,16 @@ const envSchema = z.object({
    */
   SCREENSHOT_RETENTION_DAYS: z.coerce.number().int().min(1).optional(),
   CHAT_RETENTION_DAYS: z.coerce.number().int().min(1).optional(),
+  // ---- Clerk: email-code and Google sign-in, beside phone OTP. Optional: unset turns the
+  // POST /auth/clerk route off (404), and phone OTP stays the only way in.
+  CLERK_SECRET_KEY: blankAsUnset(z.string().startsWith('sk_').optional()),
+  /** PEM public key for verifying Clerk tokens without a network call. Optional. */
+  CLERK_JWT_KEY: blankAsUnset(z.string().optional()),
+  /**
+   * Web origins allowed to have issued the Clerk session token (the token's `azp` claim),
+   * comma-separated. Defaults to WEB_ORIGIN.
+   */
+  CLERK_AUTHORIZED_PARTIES: blankAsUnset(z.string().optional()),
 });
 
 export type Env = z.infer<typeof envSchema>;

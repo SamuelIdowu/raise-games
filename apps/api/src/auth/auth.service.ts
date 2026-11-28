@@ -312,7 +312,12 @@ export class AuthService {
     if (!user) throw new NotFoundException('User not found');
     return {
       id: user.id,
-      phone: maskPhone(user.phone),
+      phone: user.phone ? maskPhone(user.phone) : null,
+      email: user.email,
+      signInMethods: [
+        ...(user.phone ? (['phone'] as const) : []),
+        ...(user.clerkUserId ? (['clerk'] as const) : []),
+      ],
       displayName: user.displayName,
       role: user.role,
       jurisdictionState: user.jurisdictionState,
@@ -391,7 +396,7 @@ export class AuthService {
    * Missing → "invite_required"; unusable → "invite_invalid" (never says whether the code
    * exists but is full or expired). Wrong codes are rate-limited per IP.
    */
-  private async assertInvite(inviteCode: string | null | undefined, ip?: string) {
+  async assertInvite(inviteCode: string | null | undefined, ip?: string) {
     if (!inviteCode?.trim())
       throw new ForbiddenException({ code: 'invite_required', message: INVITE_COPY.required });
     if (!(await inviteUsable(inviteCode))) {
@@ -451,7 +456,8 @@ export class AuthService {
     return created[0] ?? null;
   }
 
-  private async audit(
+  /** Also used by ClerkAuthService, so both sign-in methods write the same audit events. */
+  async audit(
     action: string,
     data: { actorId?: string; objectId?: string; ip?: string; meta?: Record<string, unknown> },
   ): Promise<void> {

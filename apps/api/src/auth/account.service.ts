@@ -1,10 +1,18 @@
 import { createHmac } from 'node:crypto';
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { env } from '../config/env.instance';
 import { db, schema } from '../db/client';
 import { getStanding } from '../moderation/standing';
+import { CLERK_GATEWAY, type ClerkGateway } from './clerk.gateway';
 
 /** Matches that are still being played or decided: deletion waits for them. */
 const UNFINISHED = [
@@ -39,6 +47,10 @@ export function phoneFingerprint(phone: string): string {
  */
 @Injectable()
 export class AccountService {
+  private readonly logger = new Logger(AccountService.name);
+
+  constructor(@Optional() @Inject(CLERK_GATEWAY) private readonly clerk?: ClerkGateway) {}
+
   /** Everything the platform holds about the player, as one JSON document. */
   async exportData(userId: string) {
     const [user] = await db.select().from(schema.users).where(eq(schema.users.id, userId));
@@ -146,7 +158,8 @@ export class AccountService {
     if (standing.sanction && standing.sanction.type !== 'warning') {
       throw new ConflictException(ACCOUNT_COPY.sanctioned);
     }
-    return db.transaction(async (tx) => {
+    let clerkUserId: string | null = null;
+    const result = await db.transaction(async (tx) => {
       const [user] = await tx
         .select()
         .from(schema.users)
@@ -196,8 +209,10 @@ export class AccountService {
         .update(schema.users)
         .set({
           // The number is freed so the person can sign up again later; the unique index needs
-          // a placeholder, and the fingerprint below keeps fraud linking possible.
-          phone: `deleted:${userId}`,
+          // a placeholder, and the fingerprint below keeps fraud linking possible. Email or
+          // Google players have no number, and their Clerk account is deleted below.
+          phone: user.phone ? `deleted:${userId}` : null,
+          clerkUserId: null,
           displayName: null,
           email: null,
           emailVerifiedAt: null,
@@ -236,12 +251,27 @@ export class AccountService {
         objectType: 'user',
         objectId: userId,
         after: {
-          phoneFingerprint: phoneFingerprint(user.phone),
+          phoneFingerprint: user.phone ? phoneFingerprint(user.phone) : null,
           cancelledChallenges: cancelled.length,
         },
         ip: ip ?? null,
       });
+      clerkUserId = user.clerkUserId;
       return { deleted: true as const };
     });
+
+    // After the commit, so a Clerk outage cannot block an erasure request. If it fails, the
+    // RAISE account is already erased and unlinked; signing in again with that Clerk user
+    // starts a new account, as a freed phone number would. The log line is for a retry.
+    if (clerkUserId && this.clerk?.enabled) {
+      try {
+        await this.clerk.deleteUser(clerkUserId);
+      } catch (error) {
+        this.logger.error(
+          `Clerk user ${clerkUserId} not deleted for erased account ${userId}: ${(error as Error).message}`,
+        );
+      }
+    }
+    return result;
   }
 }

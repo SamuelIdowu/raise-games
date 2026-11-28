@@ -45,7 +45,10 @@ export const users = pgTable(
   'users',
   {
     id: uuid('id').primaryKey(),
-    phone: text('phone').notNull(),
+    /** E.164. Null for players who signed up with email or Google (Clerk) instead of OTP. */
+    phone: text('phone'),
+    /** Clerk user id for email/Google sign-in; null for phone-only players. */
+    clerkUserId: text('clerk_user_id'),
     displayName: text('display_name'),
     /** Optional; notification email channel (Sprint 11). Never shown to other players. */
     email: text('email'),
@@ -69,6 +72,7 @@ export const users = pgTable(
   },
   (t) => [
     uniqueIndex('users_phone_uq').on(t.phone),
+    uniqueIndex('users_clerk_user_id_uq').on(t.clerkUserId),
     // Usernames are unique ignoring case: "Ade" and "ade" are the same player name.
     uniqueIndex('users_display_name_lower_uq')
       .on(sql`lower(${t.displayName})`)

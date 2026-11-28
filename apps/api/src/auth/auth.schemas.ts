@@ -31,6 +31,13 @@ export const updateMeSchema = z
 
 export type OtpRequest = z.infer<typeof otpRequestSchema>;
 export type OtpVerify = z.infer<typeof otpVerifySchema>;
+
+/** A Clerk session token from the web app, exchanged once for a RAISE session. */
+export const clerkSignInSchema = z.object({
+  token: z.string().min(20).max(8192),
+  inviteCode: inviteCodeField,
+});
+export type ClerkSignIn = z.infer<typeof clerkSignInSchema>;
 export type RefreshRequest = z.infer<typeof refreshSchema>;
 export type LogoutRequest = z.infer<typeof logoutSchema>;
 export type UpdateMe = z.infer<typeof updateMeSchema>;
