@@ -18,6 +18,8 @@ apps/web/src/app/tokens.css
 .env
 .env.*
 !.env.example
+# Clerk CLI link and claim files (may hold app claim tokens)
+.clerk/
 
 # tests
 coverage/
