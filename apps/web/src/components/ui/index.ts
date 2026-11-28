@@ -46,3 +46,4 @@ export type { PromoBannerProps } from './promo-banner';
 export { Accordion } from './accordion';
 export type { AccordionItem } from './accordion';
 export { PixelCube } from './pixel-cube';
+export { GoogleMark } from './google-mark';

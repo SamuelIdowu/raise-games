@@ -11,7 +11,12 @@ import { fileURLToPath } from 'node:url';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const srcRoot = resolve(here, '..', 'src');
-const allowlist = new Set(['components/ui/avatar.tsx', 'app/opengraph-image.tsx']);
+// Brand assets whose colours are fixed by their owner (avatar palette, OG image, Google's mark).
+const allowlist = new Set([
+  'components/ui/avatar.tsx',
+  'app/opengraph-image.tsx',
+  'components/ui/google-mark.tsx',
+]);
 const skip = /(tokens\.css|tokens\.generated\.ts|\.stories\.tsx?|\.test\.tsx?)$/;
 const hex = /(?<![A-Za-z0-9_])#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b/;
 const colorFunction = /\b(?:rgb|hsl)a?\(/;
