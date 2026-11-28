@@ -1,22 +1,32 @@
-import { Injectable } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { z } from 'zod';
 import type { Tx } from '../db/tx';
 import { holdLegs, refundLegs, releaseLegs } from '../ledger/ledger.math';
 import { LedgerService } from '../ledger/ledger.service';
-import type { ProviderEvent, WalletProviderPort } from './wallet-provider.port';
+import type {
+  CallbackHeaders,
+  DisburseResult,
+  ProviderCallback,
+  VerifiedCallback,
+  WalletProviderPort,
+} from './wallet-provider.port';
+import { SIGNATURE_HEADER, verifySignature } from './webhook-signature';
 
 export const MOCK_PROVIDER = 'mock';
-
-const moneyEvent = z.object({
-  userId: z.uuid(),
-  currency: z.string().regex(/^[A-Z]{3}$/),
-  amountMinor: z.number().int().positive(),
-});
 
 /**
  * The Stage 1 provider: executes the provider semantics directly in our ledger. Funds
  * "outside" the platform live in `provider:mock:clearing`, which mirrors a real provider's
  * settlement account (it goes negative as money comes in).
+ *
+ * Sprint 19: fake deposit accounts, name enquiry and disbursements, so staging and tests can
+ * run the whole deposit → stake → withdraw flow. Results arrive as signed mock webhooks.
  */
 @Injectable()
 export class MockProviderAdapter implements WalletProviderPort {
@@ -78,43 +88,101 @@ export class MockProviderAdapter implements WalletProviderPort {
     return (await this.ledger.reverse(input.transactionId, input.key, tx)).id;
   }
 
-  async applyCallback(event: ProviderEvent, tx: Tx): Promise<'applied' | 'ignored'> {
-    const key = `provider:${MOCK_PROVIDER}:${event.id}`;
-    const clearing = { type: 'provider_clearing' as const, owner: MOCK_PROVIDER };
-    if (event.type === 'deposit.succeeded') {
-      const d = moneyEvent.parse(event.data);
-      await this.ledger.post(
-        {
-          idempotencyKey: key,
-          kind: 'deposit',
-          currency: d.currency,
-          legs: [
-            { account: clearing, amountMinor: -d.amountMinor },
-            { account: { type: 'user_available', owner: d.userId }, amountMinor: d.amountMinor },
-          ],
-          reference: { type: 'provider_event', id: event.id },
-        },
-        tx,
-      );
-      return 'applied';
+  // ---------------------------------------------------------------- money movement (Sprint 19)
+
+  /** Mock webhooks use the platform's own signature scheme and a test-only secret. */
+  verifyCallback(rawBody: string, headers: CallbackHeaders): VerifiedCallback {
+    const secret = process.env.MOCK_PROVIDER_WEBHOOK_SECRET;
+    if (!secret) throw new NotFoundException(); // production never sets it
+    const raw = headers[SIGNATURE_HEADER];
+    const check = verifySignature(secret, rawBody, Array.isArray(raw) ? raw[0] : raw);
+    if (!check.ok) throw new UnauthorizedException(`Invalid webhook signature (${check.reason})`);
+    let parsed: z.infer<typeof mockEvent>;
+    let event: ProviderCallback;
+    try {
+      parsed = mockEvent.parse(JSON.parse(rawBody));
+      event = toCallback(parsed);
+    } catch {
+      throw new UnauthorizedException('Malformed webhook body');
     }
-    if (event.type === 'withdrawal.paid') {
-      const d = moneyEvent.parse(event.data);
-      await this.ledger.post(
-        {
-          idempotencyKey: key,
-          kind: 'withdrawal',
-          currency: d.currency,
-          legs: [
-            { account: { type: 'user_available', owner: d.userId }, amountMinor: -d.amountMinor },
-            { account: clearing, amountMinor: d.amountMinor },
-          ],
-          reference: { type: 'provider_event', id: event.id },
-        },
-        tx,
-      );
-      return 'applied';
+    return { eventId: parsed.id, eventType: parsed.type, payload: parsed, event };
+  }
+
+  async createDepositChannel(input: {
+    reference: string;
+    userId: string;
+    currency: string;
+    accountName: string;
+  }) {
+    const digits = BigInt(
+      `0x${createHash('sha256').update(input.reference).digest('hex').slice(0, 15)}`,
+    )
+      .toString()
+      .padStart(10, '0')
+      .slice(-10);
+    return { bankName: 'Mock Bank', accountNumber: digits, accountName: input.accountName };
+  }
+
+  async resolveBankAccount(input: { bankCode: string; accountNumber: string }) {
+    if (!/^\d{10}$/.test(input.accountNumber)) {
+      throw new BadRequestException('Enter the 10-digit account number.');
     }
-    return 'ignored';
+    const name =
+      mockAccountNames.get(`${input.bankCode}:${input.accountNumber}`) ??
+      `MOCK ACCOUNT ${input.accountNumber.slice(-4)}`;
+    return { accountName: name, bankName: `Mock bank ${input.bankCode}` };
+  }
+
+  async disburse(input: { reference: string }): Promise<DisburseResult> {
+    const failure = mockDisburseFailures.shift();
+    if (failure) return { status: 'failed', providerReference: null, reason: failure };
+    return { status: 'processing', providerReference: `mock-${input.reference}` };
   }
 }
+
+// ---------------------------------------------------------------- mock event shapes
+
+const money = {
+  currency: z.string().regex(/^[A-Z]{3}$/),
+  amountMinor: z.number().int().positive(),
+};
+
+/** Envelope first; the data is checked per event type in `toCallback`. */
+const mockEvent = z.object({
+  id: z.string().min(1).max(200),
+  type: z.string().min(1).max(100),
+  data: z.record(z.string(), z.unknown()),
+});
+
+const depositData = z
+  .object({ ...money, userId: z.uuid().optional(), channelReference: z.string().optional() })
+  .refine((d) => d.userId || d.channelReference, 'userId or channelReference');
+const paidData = z.object({ withdrawalId: z.uuid(), providerReference: z.string().optional() });
+const failedData = z.object({ withdrawalId: z.uuid(), reason: z.string().min(1).max(500) });
+
+/** Throws (→ 401 malformed) when a known event type carries the wrong data. */
+function toCallback(e: z.infer<typeof mockEvent>): ProviderCallback {
+  switch (e.type) {
+    case 'deposit.succeeded':
+      return { kind: 'deposit', ...depositData.parse(e.data) };
+    case 'withdrawal.paid':
+      return { kind: 'withdrawal_paid', ...paidData.parse(e.data) };
+    case 'withdrawal.failed':
+      return { kind: 'withdrawal_failed', ...failedData.parse(e.data) };
+    default:
+      return { kind: 'ignored' };
+  }
+}
+
+/** Test and staging hooks: the name a mock name enquiry returns, and forced failures. */
+const mockAccountNames = new Map<string, string>();
+const mockDisburseFailures: string[] = [];
+
+export const mockProviderControls = {
+  setAccountName(bankCode: string, accountNumber: string, name: string) {
+    mockAccountNames.set(`${bankCode}:${accountNumber}`, name);
+  },
+  failNextDisburse(reason: string) {
+    mockDisburseFailures.push(reason);
+  },
+};

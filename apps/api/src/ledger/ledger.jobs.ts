@@ -3,6 +3,7 @@ import { Queue, Worker } from 'bullmq';
 import Redis from 'ioredis';
 import { env } from '../config/env.instance';
 import { PayoutsService } from '../wallet/payouts.service';
+import { WithdrawalsService } from '../wallet/withdrawals.service';
 import { LedgerService } from './ledger.service';
 
 export const LEDGER_QUEUE = 'ledger-checks';
@@ -15,6 +16,8 @@ export const LEDGER_QUEUE = 'ledger-checks';
  *
  * Sprint 18: `payout-due` runs every 5 minutes and moves winnings whose dispute window
  * has closed from pending to available (`PayoutsService.releaseDue`).
+ * Sprint 19: `withdrawals-dispatch` runs every minute and sends approved withdrawals that
+ * were not sent at approval time (a crash in between).
  */
 @Injectable()
 export class LedgerJobs implements OnModuleInit, OnModuleDestroy {
@@ -26,6 +29,7 @@ export class LedgerJobs implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly ledger: LedgerService,
     private readonly payouts: PayoutsService,
+    private readonly withdrawals: WithdrawalsService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -40,11 +44,13 @@ export class LedgerJobs implements OnModuleInit, OnModuleDestroy {
       this.queue = new Queue(LEDGER_QUEUE, { connection: this.connection });
       await this.queue.upsertJobScheduler('net-zero', { pattern: '0 2 * * *', tz: 'Africa/Lagos' });
       await this.queue.upsertJobScheduler('payout-due', { every: 5 * 60_000 });
+      await this.queue.upsertJobScheduler('withdrawals-dispatch', { every: 60_000 });
       this.worker = new Worker(
         LEDGER_QUEUE,
         async (job) => {
           if (job.name === 'net-zero') return this.ledger.checkInvariants();
           if (job.name === 'payout-due') return this.payouts.releaseDue();
+          if (job.name === 'withdrawals-dispatch') return this.withdrawals.dispatchApproved();
           return null;
         },
         { connection: this.connection, concurrency: 1 },

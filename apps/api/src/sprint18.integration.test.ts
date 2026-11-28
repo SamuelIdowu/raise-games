@@ -74,11 +74,9 @@ describe('Sprint 18 - wallet core', () => {
       type: 'deposit.succeeded',
       data: { userId, currency: CUR, amountMinor },
     });
-    await wallet.receiveWebhook(
-      'mock',
-      body,
-      signPayload(SECRET, body, Math.floor(Date.now() / 1000)),
-    );
+    await wallet.receiveWebhook('mock', body, {
+      'raise-signature': signPayload(SECRET, body, Math.floor(Date.now() / 1000)),
+    });
   }
 
   async function flag(key: string, enabled: boolean) {

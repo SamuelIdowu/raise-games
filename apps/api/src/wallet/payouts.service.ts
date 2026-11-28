@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { and, asc, eq, lte, sql } from 'drizzle-orm';
+import { v7 as uuidv7 } from 'uuid';
 import { db, schema } from '../db/client';
 import type { Tx } from '../db/tx';
 import { payoutLegs } from '../ledger/ledger.math';
@@ -83,6 +84,18 @@ export class PayoutsService {
       .update(schema.payoutReleases)
       .set({ status: 'paid', payoutTransactionId: posted.id, updatedAt: new Date() })
       .where(eq(schema.payoutReleases.id, r.id));
+    // Sprint 19: tell the player the winnings can now be withdrawn.
+    await tx.insert(schema.outboxEvents).values({
+      id: uuidv7(),
+      type: 'wallet.winnings_available',
+      subjectId: r.userId,
+      payload: {
+        userId: r.userId,
+        matchId: r.matchId,
+        amountMinor: r.amountMinor,
+        currency: r.currency,
+      },
+    });
     return true;
   }
 }

@@ -21,7 +21,6 @@ import { ZodValidationPipe } from '../shared/zod-validation.pipe';
 import { enforceRateLimit } from '../shared/rate-limit';
 import { FlagsService } from './flags.service';
 import { type LimitState, applyChange, settlePending } from './limits';
-import { SIGNATURE_HEADER } from './webhook-signature';
 import { WalletService } from './wallet.service';
 
 const limit = z.number().int().min(0).max(1_000_000_000_00).nullable();
@@ -51,12 +50,8 @@ export class WebhooksController {
     if (!/^[a-z0-9_-]{1,40}$/.test(provider)) throw new NotFoundException();
     await enforceRateLimit(`rl:webhooks:${provider}:${req.ip ?? 'unknown'}`, 600, 60_000);
     if (!req.rawBody) throw new BadRequestException('Raw body required');
-    const sig = req.headers[SIGNATURE_HEADER];
-    return this.wallet.receiveWebhook(
-      provider,
-      req.rawBody.toString('utf8'),
-      Array.isArray(sig) ? sig[0] : sig,
-    );
+    // Each adapter checks its own signature header(s) over the raw body.
+    return this.wallet.receiveWebhook(provider, req.rawBody.toString('utf8'), req.headers);
   }
 }
 

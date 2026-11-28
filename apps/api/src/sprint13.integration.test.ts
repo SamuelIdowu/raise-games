@@ -145,7 +145,11 @@ describe('Sprint 13 - ledger & stage 2 foundations', () => {
       data: { userId, currency: CUR, amountMinor },
     });
     const sig = signPayload(SECRET, body, Math.floor(Date.now() / 1000));
-    return { result: await wallet.receiveWebhook('mock', body, sig), body, eventId };
+    return {
+      result: await wallet.receiveWebhook('mock', body, { 'raise-signature': sig }),
+      body,
+      eventId,
+    };
   }
 
   async function flag(key: string, enabled: boolean, stage = '1') {
@@ -354,11 +358,9 @@ describe('Sprint 13 - ledger & stage 2 foundations', () => {
     it('replayed webhooks create no duplicate entries; bad signatures are refused', async () => {
       const u = await player('hook');
       const { body, eventId } = await deposit(u, 2_500);
-      const replay = await wallet.receiveWebhook(
-        'mock',
-        body,
-        signPayload(SECRET, body, Math.floor(Date.now() / 1000)),
-      );
+      const replay = await wallet.receiveWebhook('mock', body, {
+        'raise-signature': signPayload(SECRET, body, Math.floor(Date.now() / 1000)),
+      });
       expect(replay.status).toBe('duplicate');
       expect(await avail(u)).toBe(2_500);
       const txns = await db
@@ -368,19 +370,23 @@ describe('Sprint 13 - ledger & stage 2 foundations', () => {
       expect(txns).toHaveLength(1);
 
       await expect(
-        wallet.receiveWebhook('mock', body, 't=1,v1=' + '0'.repeat(64)),
+        wallet.receiveWebhook('mock', body, { 'raise-signature': 't=1,v1=' + '0'.repeat(64) }),
       ).rejects.toMatchObject({
         status: 401,
       });
       const tampered = body.replace('2500', '9999999');
       await expect(
-        wallet.receiveWebhook(
-          'mock',
-          tampered,
-          signPayload('wrong-secret-wrong-secret', tampered, Math.floor(Date.now() / 1000)),
-        ),
+        wallet.receiveWebhook('mock', tampered, {
+          'raise-signature': signPayload(
+            'wrong-secret-wrong-secret',
+            tampered,
+            Math.floor(Date.now() / 1000),
+          ),
+        }),
       ).rejects.toMatchObject({ status: 401 });
-      await expect(wallet.receiveWebhook('stripe', body, 'x')).rejects.toMatchObject({
+      await expect(
+        wallet.receiveWebhook('stripe', body, { 'raise-signature': 'x' }),
+      ).rejects.toMatchObject({
         status: 404,
       });
     });

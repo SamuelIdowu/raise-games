@@ -58,6 +58,8 @@ export const users = pgTable(
     identityTier: identityTierEnum('identity_tier').notNull().default('tier1_phone_verified'),
     kycStatus: kycStatusEnum('kyc_status').notNull().default('none'),
     ageVerificationStatus: ageStatusEnum('age_verification_status').notNull().default('pending'),
+    /** Sprint 19: legal name from a verified KYC check; compared with bank account names. */
+    verifiedName: text('verified_name'),
     role: roleEnum('role').notNull().default('player'),
     tosVersionAccepted: text('tos_version_accepted'),
     /** Sprint 12: staff TOTP secret, AES-256-GCM encrypted (shared/secret-box). */
@@ -582,6 +584,137 @@ export const payoutReleases = pgTable(
     index('payout_releases_due_idx').on(t.status, t.releaseAfter),
     index('payout_releases_match_idx').on(t.matchId),
     index('payout_releases_user_idx').on(t.userId, t.createdAt),
+  ],
+);
+
+/**
+ * Sprint 19: where a player sends money in. For Monnify this is a reserved (virtual) bank
+ * account per player; the provider's deposit callback names the account reference, which
+ * resolves to the player here. One per player and provider.
+ */
+export const depositChannels = pgTable(
+  'deposit_channels',
+  {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    currency: text('currency').notNull(),
+    /** Our reference for the channel at the provider (Monnify accountReference). */
+    reference: text('reference').notNull(),
+    bankName: text('bank_name').notNull(),
+    accountNumber: text('account_number').notNull(),
+    accountName: text('account_name').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('deposit_channels_user_provider_uq').on(t.userId, t.provider, t.currency),
+    uniqueIndex('deposit_channels_provider_reference_uq').on(t.provider, t.reference),
+  ],
+);
+
+/**
+ * Sprint 19: a bank account a player withdraws to. The number is encrypted at rest
+ * (shared/secret-box); `account_fingerprint` (HMAC) dedupes without decrypting. The name
+ * comes from the provider's name enquiry and is compared with the KYC name.
+ */
+export const payoutDestinations = pgTable(
+  'payout_destinations',
+  {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    bankCode: text('bank_code').notNull(),
+    bankName: text('bank_name'),
+    accountNumberEnc: text('account_number_enc').notNull(),
+    accountFingerprint: text('account_fingerprint').notNull(),
+    accountLast4: text('account_last4').notNull(),
+    accountName: text('account_name').notNull(),
+    /** 'match' | 'mismatch' | 'unknown' (no verified name yet) */
+    nameMatch: text('name_match').notNull(),
+    /** Anti-takeover waiting period: no withdrawal to a new account before this time. */
+    usableAfter: timestamp('usable_after', { withTimezone: true }).notNull(),
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('payout_destinations_user_idx').on(t.userId),
+    uniqueIndex('payout_destinations_active_uq')
+      .on(t.userId, t.bankCode, t.accountFingerprint)
+      .where(sql`${t.removedAt} IS NULL`),
+  ],
+);
+
+/** Sprint 19: withdrawal limits as data (owner decision); no active row = no withdrawals. */
+export const withdrawalLimitRules = pgTable(
+  'withdrawal_limit_rules',
+  {
+    id: uuid('id').primaryKey(),
+    /** 'tier' (key = identity tier) | 'default' (key = 'default') */
+    scope: text('scope').notNull(),
+    key: text('key').notNull(),
+    currency: text('currency').notNull(),
+    minMinor: bigint('min_minor', { mode: 'number' }).notNull(),
+    maxPerRequestMinor: bigint('max_per_request_minor', { mode: 'number' }).notNull(),
+    dailyMaxMinor: bigint('daily_max_minor', { mode: 'number' }).notNull(),
+    monthlyMaxMinor: bigint('monthly_max_minor', { mode: 'number' }).notNull(),
+    reviewThresholdMinor: bigint('review_threshold_minor', { mode: 'number' }).notNull(),
+    secondApproverThresholdMinor: bigint('second_approver_threshold_minor', {
+      mode: 'number',
+    }).notNull(),
+    destinationCooldownHours: integer('destination_cooldown_hours').notNull().default(24),
+    version: integer('version').notNull().default(1),
+    active: boolean('active').notNull().default(false),
+    createdById: uuid('created_by_id').references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('withdrawal_limit_rules_uq').on(t.scope, t.key, t.currency, t.version)],
+);
+
+/**
+ * Sprint 19: a withdrawal and where it is in the ADR 0006 state machine
+ * (withdrawals.rules.ts). Money moves available → withdrawing at request, withdrawing →
+ * provider clearing when paid, and back to available on reject or give-up.
+ */
+export const withdrawals = pgTable(
+  'withdrawals',
+  {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    destinationId: uuid('destination_id')
+      .notNull()
+      .references(() => payoutDestinations.id),
+    provider: text('provider').notNull(),
+    currency: text('currency').notNull(),
+    amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
+    status: text('status').notNull().default('requested'),
+    reviewReasons: jsonb('review_reasons').notNull().default([]),
+    needsSecondApprover: boolean('needs_second_approver').notNull().default(false),
+    /** Client key; a retried request returns the same withdrawal. */
+    idempotencyKey: text('idempotency_key').notNull(),
+    requestTransactionId: uuid('request_transaction_id').references(() => ledgerTransactions.id),
+    /** The paid (→ clearing) or returned (→ available) posting. */
+    settleTransactionId: uuid('settle_transaction_id').references(() => ledgerTransactions.id),
+    providerReference: text('provider_reference'),
+    attempts: integer('attempts').notNull().default(0),
+    failureReason: text('failure_reason'),
+    approvedById: uuid('approved_by_id').references(() => users.id),
+    secondApprovedById: uuid('second_approved_by_id').references(() => users.id),
+    decidedById: uuid('decided_by_id').references(() => users.id),
+    decisionNote: text('decision_note'),
+    paidAt: timestamp('paid_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('withdrawals_user_key_uq').on(t.userId, t.idempotencyKey),
+    index('withdrawals_status_idx').on(t.status, t.createdAt),
+    index('withdrawals_user_idx').on(t.userId, t.createdAt),
   ],
 );
 

@@ -7,7 +7,11 @@ import { RealtimeCoreModule } from '../realtime/realtime-core.module';
 import { FlagsService } from './flags.service';
 import { MockProviderAdapter } from './mock-provider.adapter';
 import { ProviderRegistry } from './provider.registry';
+import { AdminWalletController } from './admin-wallet.controller';
+import { DepositsService } from './deposits.service';
+import { MoneyAdminService } from './money-admin.service';
 import { PayoutsService } from './payouts.service';
+import { WithdrawalsService } from './withdrawals.service';
 import { ReconciliationService } from './reconciliation.service';
 import { WalletAccountController } from './wallet-account.controller';
 import { WalletAccountService } from './wallet-account.service';
@@ -17,10 +21,16 @@ import { WALLET_EVENT_TYPES, WalletService } from './wallet.service';
 /**
  * Sprint 13: ledger, wallet provider port, stake limits, responsible-gaming settings.
  * Sprint 18: player wallet reads and the payout (dispute-window) job.
+ * Sprint 19: deposits, bank accounts, withdrawals and the admin money console.
  */
 @Module({
   imports: [AuthModule, RealtimeCoreModule],
-  controllers: [WebhooksController, LimitsController, WalletAccountController],
+  controllers: [
+    WebhooksController,
+    LimitsController,
+    WalletAccountController,
+    AdminWalletController,
+  ],
   providers: [
     LedgerService,
     LedgerJobs,
@@ -31,6 +41,9 @@ import { WALLET_EVENT_TYPES, WalletService } from './wallet.service';
     ReconciliationService,
     PayoutsService,
     WalletAccountService,
+    WithdrawalsService,
+    DepositsService,
+    MoneyAdminService,
   ],
   exports: [
     LedgerService,
@@ -39,6 +52,7 @@ import { WALLET_EVENT_TYPES, WalletService } from './wallet.service';
     WalletService,
     ReconciliationService,
     PayoutsService,
+    WithdrawalsService,
   ],
 })
 export class WalletModule implements OnModuleInit {

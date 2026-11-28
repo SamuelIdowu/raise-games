@@ -169,6 +169,13 @@
       "when": 1795869617254,
       "tag": "0023_stage2_wallet",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795871888357,
+      "tag": "0024_stage2_withdrawals",
+      "breakpoints": true
     }
   ]
 }

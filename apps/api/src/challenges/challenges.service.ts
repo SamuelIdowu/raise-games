@@ -305,6 +305,11 @@ export class ChallengesService {
     // Sprint 13: tier caps, restrictions and jurisdiction flags (a zero stake always passes
     // unless the currency is not allowed in the poster's state).
     await this.wallet.assertStake(posterId, input.stakeAmountMinor ?? 0, input.currency ?? 'NGN');
+    // Sprint 19: the challenge keeps the fee schedule active when it was created.
+    const feeScheduleVersion = await this.wallet.feeScheduleVersionFor(
+      input.currency ?? 'NGN',
+      input.stakeAmountMinor ?? 0,
+    );
 
     const acceptanceDeadline = new Date(Date.now() + ACCEPTANCE_WINDOW_MS);
     const id = uuidv7();
@@ -325,7 +330,7 @@ export class ChallengesService {
           acceptanceDeadline,
           stakeAmountMinor: input.stakeAmountMinor ?? 0,
           currency: input.currency ?? 'NGN',
-          feeScheduleVersion: 1,
+          feeScheduleVersion,
           ratingGap: null,
           repeatPairCount: 0,
           version: 1,

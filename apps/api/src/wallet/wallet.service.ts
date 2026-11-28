@@ -4,12 +4,10 @@ import {
   Injectable,
   Logger,
   NotFoundException,
-  UnauthorizedException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
-import { z } from 'zod';
 import { db, schema } from '../db/client';
 import type { Tx } from '../db/tx';
 import { disputeRuledEventSchema } from '../disputes/dispute-events';
@@ -19,8 +17,14 @@ import { getStanding } from '../moderation/standing';
 import type { OutboxEvent } from '../realtime/outbox-relay';
 import { FlagsService } from './flags.service';
 import { ProviderRegistry } from './provider.registry';
+import type {
+  CallbackHeaders,
+  ProviderCallback,
+  VerifiedCallback,
+  WalletProviderPort,
+} from './wallet-provider.port';
+import { WithdrawalsService } from './withdrawals.service';
 import { type StakeDecision, type StakeRule, decideStake } from './stake-policy';
-import { verifySignature } from './webhook-signature';
 
 /** Outbox events the ledger consumer settles (TA Stage 2 flow). */
 export const WALLET_EVENT_TYPES = [
@@ -39,18 +43,13 @@ export const WALLET_EVENT_TYPES = [
 
 /**
  * How long winnings wait in `user_pending` when the challenge's fee schedule does not say
- * (`params.payoutHoldHours`). 72h matches the match-chat lock; the owner can set another
- * value per fee schedule version. A longer hold delays a payout, it never loses money.
+ * (`params.payoutHoldHours`). 48h is the owner's decision (2026-11-28); a fee schedule
+ * version can still set its own value. A longer hold delays a payout, it never loses money.
  */
-export const DEFAULT_PAYOUT_HOLD_HOURS = 72;
+export const DEFAULT_PAYOUT_HOLD_HOURS = 48;
 
-export const INSUFFICIENT_BALANCE = 'insufficient_balance';
-
-const providerEventSchema = z.object({
-  id: z.string().min(1).max(200),
-  type: z.string().min(1).max(100),
-  data: z.record(z.string(), z.unknown()),
-});
+export { INSUFFICIENT_BALANCE } from './wallet-errors';
+import { INSUFFICIENT_BALANCE } from './wallet-errors';
 
 interface FeeTerms {
   feeBps: number;
@@ -74,6 +73,7 @@ export class WalletService {
     private readonly providers: ProviderRegistry,
     private readonly flags: FlagsService,
     private readonly ledger: LedgerService,
+    private readonly withdrawals: WithdrawalsService,
   ) {}
 
   // ---------------------------------------------------------------- stake checks (F13.3)
@@ -133,6 +133,27 @@ export class WalletService {
     // Same signal counts and thresholds as the moderation console (F12.4).
     if ((await getStanding(userId)).autoLimit.limited) out.push('fraud_limited');
     return out;
+  }
+
+  /**
+   * Sprint 19: the fee schedule a new challenge is created under (the active version for
+   * its currency). A staked challenge needs one; with no active schedule the owner has not
+   * set a fee yet, so staked play is refused rather than given a fee nobody chose.
+   */
+  async feeScheduleVersionFor(currency: string, stakeMinor: number): Promise<number> {
+    const [active] = await db
+      .select({ version: schema.feeRules.version })
+      .from(schema.feeRules)
+      .where(and(eq(schema.feeRules.currency, currency), eq(schema.feeRules.active, true)))
+      .limit(1);
+    if (active) return active.version;
+    if (stakeMinor > 0) {
+      throw new ForbiddenException({
+        code: 'fees_not_set',
+        message: 'Staked challenges are not available yet.',
+      });
+    }
+    return 1;
   }
 
   // ---------------------------------------------------------------- holds (Sprint 18)
@@ -539,29 +560,27 @@ export class WalletService {
     return { feeBps: params.feeBps, payoutHoldHours };
   }
 
-  // ---------------------------------------------------------------- webhooks (F13.2)
+  // ---------------------------------------------------------------- webhooks (F13.2, Sprint 19)
 
   /**
-   * A provider callback. Order matters: verify the signature over the raw body, store the
-   * event (the (provider, event id) key makes a replay a no-op), then apply it in the same
-   * transaction, so a crash between "stored" and "applied" leaves nothing half-done.
+   * A provider callback. Order matters: the adapter verifies the signature over the raw
+   * body and translates the event; we store it (the (provider, event id) key makes a replay
+   * a no-op), then apply it in the same transaction, so a crash between "stored" and
+   * "applied" leaves nothing half-done. The stored outcome is 'applied' only when a ledger
+   * posting references the event (reconciliation relies on it).
    */
   async receiveWebhook(
     providerName: string,
     rawBody: string,
-    signature: string | undefined,
-  ): Promise<{ status: 'applied' | 'ignored' | 'duplicate' }> {
-    const secret = this.webhookSecret(providerName);
-    const check = verifySignature(secret, rawBody, signature);
-    if (!check.ok) throw new UnauthorizedException(`Invalid webhook signature (${check.reason})`);
-
-    let parsed: z.infer<typeof providerEventSchema>;
+    headers: CallbackHeaders,
+  ): Promise<{ status: string }> {
+    let provider: WalletProviderPort;
     try {
-      parsed = providerEventSchema.parse(JSON.parse(rawBody));
+      provider = this.providers.byName(providerName);
     } catch {
-      throw new UnauthorizedException('Malformed webhook body');
+      throw new NotFoundException();
     }
-    const provider = this.providers.byName(providerName);
+    const verified = provider.verifyCallback(rawBody, headers);
 
     return db.transaction(async (tx) => {
       const [stored] = await tx
@@ -569,17 +588,17 @@ export class WalletService {
         .values({
           id: uuidv7(),
           provider: providerName,
-          eventId: parsed.id,
-          eventType: parsed.type,
-          payload: parsed,
+          eventId: verified.eventId,
+          eventType: verified.eventType,
+          payload: verified.payload,
         })
         .onConflictDoNothing({
           target: [schema.providerWebhookEvents.provider, schema.providerWebhookEvents.eventId],
         })
         .returning({ id: schema.providerWebhookEvents.id });
-      if (!stored) return { status: 'duplicate' as const };
+      if (!stored) return { status: 'duplicate' };
 
-      const outcome = await provider.applyCallback(parsed, tx);
+      const outcome = await this.applyCallback(tx, providerName, verified);
       await tx
         .update(schema.providerWebhookEvents)
         .set({ processedAt: new Date(), outcome })
@@ -588,17 +607,77 @@ export class WalletService {
     });
   }
 
+  private async applyCallback(
+    tx: Tx,
+    providerName: string,
+    verified: VerifiedCallback,
+  ): Promise<string> {
+    const e = verified.event;
+    switch (e.kind) {
+      case 'deposit':
+        return this.applyDeposit(tx, providerName, verified.eventId, e);
+      case 'withdrawal_paid':
+      case 'withdrawal_failed':
+        return this.withdrawals.applyProviderResult(tx, verified.eventId, e);
+      case 'ignored':
+        return 'ignored';
+    }
+  }
+
   /**
-   * Only the mock exists in Stage 1. Its secret comes from the environment, and with no
-   * secret the endpoint does not exist (404): production never sets it.
+   * Money arrived at the provider for a player. A deposit that names no known player is
+   * stored as failed (reconciliation reports it) instead of being refused, because the
+   * money has already moved and the provider would only resend it.
    */
-  private webhookSecret(providerName: string): string {
-    const secret =
-      providerName === this.providers.mockProvider.name
-        ? process.env.MOCK_PROVIDER_WEBHOOK_SECRET
-        : undefined;
-    if (!secret) throw new NotFoundException();
-    return secret;
+  private async applyDeposit(
+    tx: Tx,
+    providerName: string,
+    eventId: string,
+    e: Extract<ProviderCallback, { kind: 'deposit' }>,
+  ): Promise<string> {
+    let userId = e.userId ?? null;
+    if (!userId && e.channelReference) {
+      const [channel] = await tx
+        .select({ userId: schema.depositChannels.userId })
+        .from(schema.depositChannels)
+        .where(
+          and(
+            eq(schema.depositChannels.provider, providerName),
+            eq(schema.depositChannels.reference, e.channelReference),
+          ),
+        );
+      userId = channel?.userId ?? null;
+    }
+    if (!userId) {
+      this.logger.error(
+        { event: 'wallet.deposit_unmatched', provider: providerName, eventId },
+        'deposit for an unknown channel',
+      );
+      return 'failed: unmatched deposit';
+    }
+    await this.ledger.post(
+      {
+        idempotencyKey: `provider:${providerName}:${eventId}`,
+        kind: 'deposit',
+        currency: e.currency,
+        legs: [
+          {
+            account: { type: 'provider_clearing', owner: providerName },
+            amountMinor: -e.amountMinor,
+          },
+          { account: { type: 'user_available', owner: userId }, amountMinor: e.amountMinor },
+        ],
+        reference: { type: 'provider_event', id: eventId },
+      },
+      tx,
+    );
+    await tx.insert(schema.outboxEvents).values({
+      id: uuidv7(),
+      type: 'wallet.deposit_received',
+      subjectId: userId,
+      payload: { userId, amountMinor: e.amountMinor, currency: e.currency, eventId },
+    });
+    return 'applied';
   }
 }
 
