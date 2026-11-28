@@ -63,3 +63,6 @@ services:
         sync: false
       - key: R2_SECRET_ACCESS_KEY
         sync: false
+      # Optional: email-code and Google sign-in (Clerk). Unset = phone sign-in only.
+      - key: CLERK_SECRET_KEY
+        sync: false # sk_test_... from the Clerk dashboard
