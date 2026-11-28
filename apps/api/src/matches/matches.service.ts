@@ -5,10 +5,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { roomCodeModeFor } from '../games/room-code-mode';
 import { db, schema } from '../db/client';
+import { feeFor } from '../ledger/ledger.math';
 import { ReputationService } from '../ratings/reputation.service';
 import type { ReputationLevel } from '../ratings/reputation';
 import type { AuthedUser } from '../auth/jwt-auth.guard';
@@ -114,6 +115,27 @@ export interface MatchViewDto {
   canSetRoomCode: boolean;
   chat: { locked: boolean; locksAt: string | null };
   viewerRole: 'participant' | 'staff';
+  /** Sprint 21: money on a staked match (null when free). */
+  money: MatchMoneyDto | null;
+}
+
+export interface MatchMoneyDto {
+  currency: string;
+  /** Each player's stake. */
+  stakeMinor: number;
+  potMinor: number;
+  feeBps: number;
+  feeMinor: number;
+  /** What the winner receives (pot minus fee). */
+  winningsMinor: number;
+  /** The viewer's stake: held, paid out to the winner, or returned. */
+  viewerStake: 'held' | 'released' | 'refunded' | null;
+  /** The viewer's winnings, when they won: waiting out the dispute window, or paid. */
+  payout: {
+    status: 'pending' | 'paid' | 'cancelled';
+    amountMinor: number;
+    releaseAfter: string;
+  } | null;
 }
 
 export interface MatchAccess {
@@ -205,6 +227,9 @@ export class MatchesService {
         formatName: schema.gameFormats.name,
         resultSchema: schema.gameFormats.resultSchema,
         requiredProof: schema.gameFormats.requiredProof,
+        stakeAmountMinor: schema.challenges.stakeAmountMinor,
+        currency: schema.challenges.currency,
+        feeScheduleVersion: schema.challenges.feeScheduleVersion,
       })
       .from(schema.challenges)
       .innerJoin(schema.games, eq(schema.games.id, schema.challenges.gameId))
@@ -266,6 +291,8 @@ export class MatchesService {
     const deltas = new Map(deltaRows.map((d) => [d.matchId, Number(d.delta)]));
     const reputations = await this.reputation.forUsers(sideRows.map((r) => r.userId));
 
+    const money = await this.moneyFor(matches, challenges, viewer.sub);
+
     const byId = new Map(matches.map((m) => [m.id, m]));
     const views: MatchViewDto[] = [];
     // Preserve the caller's order (the list is sorted by recent activity).
@@ -284,6 +311,7 @@ export class MatchesService {
           now,
           deltas.get(matchId) ?? null,
           reputations,
+          money.get(matchId) ?? null,
         ),
       );
     }
@@ -323,6 +351,7 @@ export class MatchesService {
     now: Date,
     ratingDelta: number | null,
     reputations: Map<string, ReputationLevel>,
+    money: MatchMoneyDto | null = null,
   ): MatchViewDto {
     const players: MatchPlayerDto[] = rows
       .sort((a, b) => a.side - b.side)
@@ -421,7 +450,75 @@ export class MatchesService {
       canSetRoomCode: roomCodeMode !== 'none' && canSeeRoomCode(isParticipant, status),
       chat: { locked: isChatLocked(timestamps, now), locksAt: locksAt?.toISOString() ?? null },
       viewerRole: isParticipant ? 'participant' : 'staff',
+      money,
     };
+  }
+
+  /** Sprint 21: stake, fee and the viewer's hold and payout for staked matches. */
+  private async moneyFor(
+    matches: Array<typeof schema.matches.$inferSelect>,
+    challenges: Array<{
+      id: string;
+      stakeAmountMinor: number;
+      currency: string;
+      feeScheduleVersion: number;
+    }>,
+    viewerId: string,
+  ): Promise<Map<string, MatchMoneyDto>> {
+    const out = new Map<string, MatchMoneyDto>();
+    const staked = matches.filter((m) =>
+      challenges.some((c) => c.id === m.challengeId && c.stakeAmountMinor > 0),
+    );
+    if (staked.length === 0) return out;
+    const ids = staked.map((m) => m.id);
+    const [fees, holds, payouts] = await Promise.all([
+      db.select().from(schema.feeRules),
+      db
+        .select({ matchId: schema.ledgerHolds.matchId, status: schema.ledgerHolds.status })
+        .from(schema.ledgerHolds)
+        .where(
+          and(inArray(schema.ledgerHolds.matchId, ids), eq(schema.ledgerHolds.userId, viewerId)),
+        ),
+      db
+        .select()
+        .from(schema.payoutReleases)
+        .where(
+          and(
+            inArray(schema.payoutReleases.matchId, ids),
+            eq(schema.payoutReleases.userId, viewerId),
+          ),
+        )
+        .orderBy(desc(schema.payoutReleases.createdAt)),
+    ]);
+    for (const m of staked) {
+      const c = challenges.find((x) => x.id === m.challengeId)!;
+      const rule = fees.find(
+        (f) => f.version === c.feeScheduleVersion && f.currency === c.currency,
+      );
+      const bps = (rule?.params as { feeBps?: unknown } | undefined)?.feeBps;
+      const feeBps = typeof bps === 'number' ? bps : 0;
+      const pot = c.stakeAmountMinor * 2;
+      const fee = feeFor(pot, feeBps);
+      const p = payouts.find((x) => x.matchId === m.id);
+      out.set(m.id, {
+        currency: c.currency,
+        stakeMinor: c.stakeAmountMinor,
+        potMinor: pot,
+        feeBps,
+        feeMinor: fee,
+        winningsMinor: pot - fee,
+        viewerStake:
+          (holds.find((h) => h.matchId === m.id)?.status as MatchMoneyDto['viewerStake']) ?? null,
+        payout: p
+          ? {
+              status: p.status as 'pending' | 'paid' | 'cancelled',
+              amountMinor: p.amountMinor,
+              releaseAfter: p.releaseAfter.toISOString(),
+            }
+          : null,
+      });
+    }
+    return out;
   }
 
   /**

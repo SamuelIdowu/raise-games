@@ -25,7 +25,7 @@ import type {
   WalletProviderPort,
 } from './wallet-provider.port';
 import { WithdrawalsService } from './withdrawals.service';
-import { type StakeDecision, type StakeRule, decideStake } from './stake-policy';
+import { type StakeDecision, type StakeRule, decideStake, effectiveCap } from './stake-policy';
 
 /** Outbox events the ledger consumer settles (TA Stage 2 flow). */
 export const WALLET_EVENT_TYPES = [
@@ -227,6 +227,83 @@ export class WalletService {
     // Same signal counts and thresholds as the moderation console (F12.4).
     if ((await getStanding(userId)).autoLimit.limited) out.push('fraud_limited');
     return out;
+  }
+
+  /**
+   * Sprint 21: what the create-challenge sheet needs to offer a stake: whether staking is
+   * open for this player now, their cap, balance, the active fee and bands, and why not.
+   */
+  async stakingInfo(userId: string, currency: string) {
+    const [u] = await db
+      .select({ tier: schema.users.identityTier, state: schema.users.jurisdictionState })
+      .from(schema.users)
+      .where(eq(schema.users.id, userId));
+    if (!u) throw new ForbiddenException();
+    const [rules, restrictions, currencyAllowed, realMoneyEnabled, [fee], available] =
+      await Promise.all([
+        db
+          .select({
+            scope: schema.stakeLimitRules.scope,
+            key: schema.stakeLimitRules.key,
+            currency: schema.stakeLimitRules.currency,
+            maxStakeMinor: schema.stakeLimitRules.maxStakeMinor,
+          })
+          .from(schema.stakeLimitRules)
+          .where(
+            and(
+              eq(schema.stakeLimitRules.active, true),
+              eq(schema.stakeLimitRules.currency, currency),
+            ),
+          ),
+        this.restrictionsOf(userId),
+        this.flags.isEnabled(`currency:${currency}`, { jurisdiction: u.state }),
+        this.flags.isEnabled('real_money_stakes', { jurisdiction: u.state }),
+        db
+          .select({ version: schema.feeRules.version, params: schema.feeRules.params })
+          .from(schema.feeRules)
+          .where(and(eq(schema.feeRules.currency, currency), eq(schema.feeRules.active, true)))
+          .limit(1),
+        this.ledger.balance({ type: 'user_available', owner: userId }, currency),
+      ]);
+    const params = (fee?.params ?? {}) as {
+      feeBps?: unknown;
+      payoutHoldHours?: unknown;
+      stakeBands?: unknown;
+    };
+    const capMinor = effectiveCap({
+      currency,
+      tier: u.tier,
+      restrictions,
+      rules: rules as StakeRule[],
+    });
+    const reason = restrictions.includes('self_excluded')
+      ? 'self_excluded'
+      : !currencyAllowed || !realMoneyEnabled
+        ? 'not_available'
+        : typeof params.feeBps !== 'number'
+          ? 'fees_not_set'
+          : capMinor <= 0
+            ? restrictions.includes('fraud_limited')
+              ? 'restricted'
+              : 'verify_identity'
+            : null;
+    return {
+      currency,
+      enabled: reason === null,
+      reason,
+      capMinor,
+      availableMinor: available,
+      identityTier: u.tier,
+      feeBps: typeof params.feeBps === 'number' ? params.feeBps : null,
+      payoutHoldHours:
+        typeof params.payoutHoldHours === 'number'
+          ? params.payoutHoldHours
+          : DEFAULT_PAYOUT_HOLD_HOURS,
+      stakeBands: Array.isArray(params.stakeBands)
+        ? (params.stakeBands as Array<{ label: string; minMinor: number; maxMinor: number }>)
+        : [],
+      limits: await this.stakeSpend(userId, currency),
+    };
   }
 
   /**

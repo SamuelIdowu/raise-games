@@ -160,7 +160,23 @@ const qs = (params: Record<string, string | number | undefined | null>) => {
 const send = <T>(method: 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown) =>
   apiFetch<T>(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
 
+export interface StakingInfo {
+  currency: string;
+  enabled: boolean;
+  /** Why staking is closed for this player right now. */
+  reason:
+    'self_excluded' | 'not_available' | 'fees_not_set' | 'restricted' | 'verify_identity' | null;
+  capMinor: number;
+  availableMinor: number;
+  identityTier: string;
+  feeBps: number | null;
+  payoutHoldHours: number;
+  stakeBands: StakeBand[];
+  limits: Array<{ period: 'daily' | 'weekly' | 'monthly'; limitMinor: number; usedMinor: number }>;
+}
+
 export const walletApi = {
+  staking: (currency = 'NGN') => apiFetch<StakingInfo>(`/me/wallet/staking${qs({ currency })}`),
   summary: (currency = 'NGN') => apiFetch<WalletSummary>(`/me/wallet${qs({ currency })}`),
   history: (q: { currency?: string; cursor?: string; limit?: number } = {}) =>
     apiFetch<Page<WalletHistoryItem>>(`/me/wallet/history${qs(q)}`),

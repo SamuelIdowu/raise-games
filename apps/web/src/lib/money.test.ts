@@ -28,3 +28,18 @@ describe('money helpers', () => {
     expect(formatBps(null)).toBe('Not set');
   });
 });
+
+describe('stake terms (Sprint 21)', () => {
+  it('match the ledger: pot is both stakes, fee rounded down', async () => {
+    const { stakeTerms, bandFor } = await import('./staking');
+    expect(stakeTerms(1_000, 1_000)).toEqual({
+      potMinor: 2_000,
+      feeMinor: 200,
+      winningsMinor: 1_800,
+    });
+    expect(stakeTerms(333, 1_000)).toEqual({ potMinor: 666, feeMinor: 66, winningsMinor: 600 });
+    const bands = [{ label: 'Low', minMinor: 100, maxMinor: 5_000 }];
+    expect(bandFor(5_000, bands)?.label).toBe('Low');
+    expect(bandFor(5_001, bands)).toBeNull();
+  });
+});

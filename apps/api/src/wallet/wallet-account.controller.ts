@@ -20,6 +20,7 @@ import { ZodValidationPipe } from '../shared/zod-validation.pipe';
 import { DepositsService } from './deposits.service';
 import { FlagsService } from './flags.service';
 import { WalletAccountService } from './wallet-account.service';
+import { WalletService } from './wallet.service';
 import { WithdrawalsService } from './withdrawals.service';
 
 const currency = z
@@ -61,6 +62,7 @@ export class WalletAccountController {
     private readonly wallet: WalletAccountService,
     private readonly deposits: DepositsService,
     private readonly withdrawals: WithdrawalsService,
+    private readonly stakes: WalletService,
   ) {}
 
   @Get()
@@ -79,6 +81,16 @@ export class WalletAccountController {
   ) {
     await this.gate(user.sub);
     return this.wallet.history(user.sub, q.currency, { cursor: q.cursor, limit: q.limit });
+  }
+
+  /** Sprint 21: whether this player can stake now, and on what terms. */
+  @Get('staking')
+  async staking(
+    @CurrentUser() user: AuthedUser,
+    @Query(new ZodValidationPipe(summaryQuery)) q: z.infer<typeof summaryQuery>,
+  ) {
+    await this.gate(user.sub);
+    return this.stakes.stakingInfo(user.sub, q.currency);
   }
 
   // ---------------------------------------------------------------- Sprint 19

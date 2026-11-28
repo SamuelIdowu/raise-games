@@ -27,7 +27,8 @@ export interface ChallengeCard {
     display: string;
     band: string | null;
   };
-  ratingGap: null;
+  /** Sprint 21: your rating gap to the poster (staked play warns at 200, blocks at 400). */
+  ratingGap: number | null;
   isMine: boolean;
   /** Addressed to the viewer: a direct challenge, or a group they are in. */
   isForMe: boolean;
@@ -58,6 +59,9 @@ export interface BoardQuery {
   city?: string;
   cursor?: string;
   limit?: number;
+  /** Sprint 21: stake range in minor units (from a stake band). */
+  minStake?: number;
+  maxStake?: number;
   stakeBand?: string;
 }
 
@@ -98,9 +102,11 @@ export const challengesApi = {
       body: JSON.stringify(data),
     }),
 
-  accept: (id: string) =>
+  /** Staked play across a 200+ rating gap needs `confirmRatingGap` (409 otherwise). */
+  accept: (id: string, opts: { confirmRatingGap?: boolean } = {}) =>
     apiFetch<{ matchId: string }>(`/challenges/${id}/accept`, {
       method: 'PATCH',
+      body: JSON.stringify(opts),
     }),
 
   decline: (id: string) =>
