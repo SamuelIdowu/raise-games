@@ -29,9 +29,17 @@ export interface WalletProviderPort {
     },
     tx: Tx,
   ): Promise<string | null>;
-  /** Return every held stake to its owner. */
+  /**
+   * Return every held stake to its owner. The reference is the match, or the challenge
+   * when it closed before anyone accepted (Sprint 18: the poster's stake is held at create).
+   */
   refund(
-    input: { key: string; holds: HeldStake[]; currency: string; matchId: string },
+    input: {
+      key: string;
+      holds: HeldStake[];
+      currency: string;
+      reference: { type: 'match' | 'challenge'; id: string };
+    },
     tx: Tx,
   ): Promise<string | null>;
   /** Undo an earlier release or refund (a ruling changed on appeal). */

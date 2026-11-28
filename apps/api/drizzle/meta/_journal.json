@@ -162,6 +162,13 @@
       "when": 1795866028466,
       "tag": "0022_clerk_users",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795869617254,
+      "tag": "0023_stage2_wallet",
+      "breakpoints": true
     }
   ]
 }

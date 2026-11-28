@@ -220,7 +220,7 @@ export const ledgerAccounts = pgTable(
   {
     id: uuid('id').primaryKey(),
     accountRef: text('account_ref').notNull(),
-    /** 'user_available' | 'user_held' | 'platform_fee' | 'provider_clearing' */
+    /** 'user_available' | 'user_held' | 'user_pending' | 'user_withdrawing' | 'platform_fee' | 'provider_clearing' */
     accountType: text('account_type').notNull(),
     /** Owning user for user_* accounts. */
     ownerId: uuid('owner_id').references(() => users.id),
@@ -242,7 +242,7 @@ export const ledgerTransactions = pgTable(
   {
     id: uuid('id').primaryKey(),
     idempotencyKey: text('idempotency_key').notNull(),
-    /** 'hold' | 'release' | 'refund' | 'deposit' | 'withdrawal' | 'reversal' | 'adjustment' */
+    /** See TransactionKind in ledger.math.ts (hold, release, refund, payout, deposit, …). */
     kind: text('kind').notNull(),
     currency: text('currency').notNull(),
     /** What caused it, e.g. ('match', matchId) or ('provider_event', eventId). */
@@ -279,6 +279,8 @@ export const ledgerEntries = pgTable(
   },
   (t) => [
     index('ledger_entries_account_idx').on(t.accountId),
+    // Sprint 18: wallet history pages newest-first per account (ids are UUIDv7).
+    index('ledger_entries_account_id_idx').on(t.accountId, t.id),
     index('ledger_entries_transaction_idx').on(t.transactionId),
   ],
 );
@@ -542,6 +544,44 @@ export const ledgerHolds = pgTable(
   (t) => [
     uniqueIndex('ledger_holds_challenge_user_uq').on(t.challengeId, t.userId),
     index('ledger_holds_match_idx').on(t.matchId),
+  ],
+);
+
+/**
+ * Sprint 18: winnings waiting out the dispute window. A release posts held → pending and
+ * writes one row; the payout job moves pending → available once `release_after` has passed
+ * and the match has no active dispute. A reversed settlement cancels its row (or, if it was
+ * already paid out, reverses the payout first).
+ */
+export const payoutReleases = pgTable(
+  'payout_releases',
+  {
+    id: uuid('id').primaryKey(),
+    matchId: uuid('match_id')
+      .notNull()
+      .references(() => matches.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    currency: text('currency').notNull(),
+    amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
+    /** The release posting (held → pending) this row pays out. */
+    settleTransactionId: uuid('settle_transaction_id')
+      .notNull()
+      .references(() => ledgerTransactions.id),
+    releaseAfter: timestamp('release_after', { withTimezone: true }).notNull(),
+    /** 'pending' | 'paid' | 'cancelled' */
+    status: text('status').notNull().default('pending'),
+    /** The payout posting (pending → available), once paid. */
+    payoutTransactionId: uuid('payout_transaction_id').references(() => ledgerTransactions.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('payout_releases_settle_uq').on(t.settleTransactionId),
+    index('payout_releases_due_idx').on(t.status, t.releaseAfter),
+    index('payout_releases_match_idx').on(t.matchId),
+    index('payout_releases_user_idx').on(t.userId, t.createdAt),
   ],
 );
 

@@ -67,7 +67,7 @@ export class MockProviderAdapter implements WalletProviderPort {
         kind: 'refund',
         currency: input.currency,
         legs: refundLegs(input.holds),
-        reference: { type: 'match', id: input.matchId },
+        reference: input.reference,
       },
       tx,
     );

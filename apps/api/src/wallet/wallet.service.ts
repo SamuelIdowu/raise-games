@@ -263,7 +263,12 @@ export class WalletService {
     if (holds.length === 0) return;
     const provider = this.providers.byName(holds[0]!.provider);
     const txnId = await provider.refund(
-      { key: `settle:${key}`, holds: holds.map(toStake), currency: holds[0]!.currency, matchId },
+      {
+        key: `settle:${key}`,
+        holds: holds.map(toStake),
+        currency: holds[0]!.currency,
+        reference: { type: 'match', id: matchId },
+      },
       tx,
     );
     await this.markSettled(tx, holds, 'refunded', txnId);
