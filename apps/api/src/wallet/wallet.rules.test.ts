@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { COOLING_OFF_MS, type LimitState, applyChange, settlePending } from './limits';
+import {
+  COOLING_OFF_MS,
+  type LimitState,
+  applyChange,
+  limitPeriodStarts,
+  settlePending,
+} from './limits';
 import { type StakeContext, decideStake, effectiveCap } from './stake-policy';
 import { signPayload, verifySignature } from './webhook-signature';
 
@@ -68,6 +74,30 @@ describe('stake policy (F13.3/F13.4)', () => {
   it('rejects fractional or negative stakes', () => {
     expect(decideStake({ ...base, stakeMinor: -1 })).toMatchObject({ code: 'invalid' });
     expect(decideStake({ ...base, stakeMinor: 1.5 })).toMatchObject({ code: 'invalid' });
+  });
+  it("the player's own stake limits come right after self-exclusion (Sprint 20)", () => {
+    const live = { ...base, realMoneyEnabled: true, stakeMinor: 5_000 };
+    const limits = [
+      { period: 'daily' as const, limitMinor: 20_000, usedMinor: 10_000 },
+      { period: 'weekly' as const, limitMinor: 30_000, usedMinor: 26_000 },
+    ];
+    expect(decideStake({ ...live, spendLimits: limits })).toMatchObject({
+      ok: false,
+      code: 'rg_limit',
+      message: expect.stringContaining('weekly'),
+    });
+    expect(decideStake({ ...live, spendLimits: [limits[0]!] })).toMatchObject({ ok: true });
+    // A free challenge never counts against a limit.
+    expect(decideStake({ ...base, spendLimits: limits })).toMatchObject({ ok: true });
+  });
+});
+
+describe('limit windows (Sprint 20)', () => {
+  it('counts days, weeks from Monday and months in Lagos time', () => {
+    const w = limitPeriodStarts(new Date('2026-12-02T23:30:00Z')); // Thu 3 Dec, 00:30 Lagos
+    expect(w.daily.toISOString()).toBe('2026-12-02T23:00:00.000Z');
+    expect(w.weekly.toISOString()).toBe('2026-11-29T23:00:00.000Z'); // Mon 30 Nov
+    expect(w.monthly.toISOString()).toBe('2026-11-30T23:00:00.000Z');
   });
 });
 

@@ -39,6 +39,17 @@ export class DepositsService {
         message: 'Verify your identity to get your deposit account.',
       });
     }
+    // Sprint 20: no new money in while the player has excluded themselves.
+    const [limits] = await db
+      .select({ until: schema.limitSettings.selfExcludedUntil })
+      .from(schema.limitSettings)
+      .where(eq(schema.limitSettings.userId, userId));
+    if (limits?.until && limits.until > new Date()) {
+      throw new ForbiddenException({
+        code: 'self_excluded',
+        message: 'You have taken a break from RAISE, so deposits are paused until it ends.',
+      });
+    }
     const provider = await this.providers.resolve(u.state);
     const existing = await this.find(userId, provider.name, currency);
     if (existing) return existing;

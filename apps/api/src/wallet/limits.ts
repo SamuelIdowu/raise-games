@@ -83,3 +83,22 @@ export function applyChange(state: LimitState, change: LimitChange, now: Date): 
   }
   return next;
 }
+
+/**
+ * Sprint 20: the windows limits count over, in Lagos time (WAT, UTC+1, no daylight saving):
+ * today, this week (from Monday) and this calendar month.
+ */
+export function limitPeriodStarts(now: Date): Record<LimitPeriod, Date> {
+  const OFFSET = 3_600_000;
+  const local = new Date(now.getTime() + OFFSET);
+  const y = local.getUTCFullYear();
+  const m = local.getUTCMonth();
+  const d = local.getUTCDate();
+  const dayStart = Date.UTC(y, m, d) - OFFSET;
+  const sinceMonday = (local.getUTCDay() + 6) % 7;
+  return {
+    daily: new Date(dayStart),
+    weekly: new Date(dayStart - sinceMonday * 24 * 3_600_000),
+    monthly: new Date(Date.UTC(y, m, 1) - OFFSET),
+  };
+}

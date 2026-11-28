@@ -215,3 +215,52 @@ export const adminWalletApi = {
       `/admin/wallet/users/${id}${qs(q)}`,
     ),
 };
+
+// ---------------------------------------------------------------- Sprint 20
+
+export interface KycStatus {
+  identityTier: string;
+  kycStatus: 'none' | 'pending' | 'verified' | 'rejected';
+  ageVerificationStatus: 'pending' | 'verified' | 'rejected';
+  verifiedName: string | null;
+  session: {
+    level: 'tier2' | 'tier3';
+    status: 'started' | 'verified' | 'rejected';
+    url: string | null;
+    createdAt: string;
+  } | null;
+}
+
+export type LimitPeriods = { daily: number | null; weekly: number | null; monthly: number | null };
+
+export interface LimitsView {
+  currency: string;
+  /** Stake limits. */
+  limits: LimitPeriods;
+  pending: Partial<LimitPeriods> | null;
+  pendingEffectiveAt: string | null;
+  selfExcludedUntil: string | null;
+  stakeUsed: Partial<Record<keyof LimitPeriods, number>>;
+  deposit: {
+    limits: LimitPeriods;
+    pending: Partial<LimitPeriods> | null;
+    pendingEffectiveAt: string | null;
+    used: Partial<Record<keyof LimitPeriods, number>>;
+  };
+}
+
+/** Identity checks (404 until `wallet_ui` is on for the player's state). */
+export const kycApi = {
+  status: () => apiFetch<KycStatus>('/me/kyc'),
+  start: (level: 'tier2' | 'tier3' = 'tier2') => send<KycStatus>('POST', '/me/kyc', { level }),
+};
+
+/** Responsible-gaming limits (404 until `responsible_gaming_settings` is on). */
+export const limitsApi = {
+  get: (currency = 'NGN') => apiFetch<LimitsView>(`/me/limits${qs({ currency })}`),
+  update: (body: {
+    limits?: Partial<LimitPeriods>;
+    depositLimits?: Partial<LimitPeriods>;
+    selfExcludeDays?: number;
+  }) => send<LimitsView>('PUT', '/me/limits', body),
+};

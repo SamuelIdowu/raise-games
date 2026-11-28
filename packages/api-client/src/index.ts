@@ -26,7 +26,7 @@ export { disputesApi } from './disputes';
 export { notificationsApi } from './notifications';
 export { dmApi } from './dm';
 export { betaApi } from './beta';
-export { walletApi, adminWalletApi } from './wallet';
+export { walletApi, adminWalletApi, kycApi, limitsApi } from './wallet';
 export { ServerEvents, ClientEvents } from './realtime';
 export type { MeResponse, UpdateMeRequest, UsernameAvailability } from './auth';
 export type { ConsentStatus, AcceptConsentRequest } from './consent';
@@ -128,6 +128,9 @@ export type {
   BankAccount,
   DepositAccount,
   FeeSchedule,
+  KycStatus,
+  LimitPeriods,
+  LimitsView,
   NameMatch,
   Page,
   StakeBand,

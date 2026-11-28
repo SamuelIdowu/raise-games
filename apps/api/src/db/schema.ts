@@ -718,6 +718,34 @@ export const withdrawals = pgTable(
   ],
 );
 
+/**
+ * Sprint 20: one identity check with the KYC provider. The provider's callback names the
+ * session reference, never the player, so a forged user id cannot verify someone else.
+ */
+export const kycSessions = pgTable(
+  'kyc_sessions',
+  {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    /** 'tier2' | 'tier3' */
+    level: text('level').notNull(),
+    reference: text('reference').notNull(),
+    /** Hosted-flow URL the player opens, if the provider has one. */
+    url: text('url'),
+    /** 'started' | 'verified' | 'rejected' */
+    status: text('status').notNull().default('started'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('kyc_sessions_provider_reference_uq').on(t.provider, t.reference),
+    index('kyc_sessions_user_idx').on(t.userId, t.createdAt),
+  ],
+);
+
 /** F13.2: every provider webhook, stored before processing; (provider, event_id) dedupes. */
 export const providerWebhookEvents = pgTable(
   'provider_webhook_events',
@@ -769,6 +797,12 @@ export const limitSettings = pgTable('limit_settings', {
   monthlyStakeLimitMinor: bigint('monthly_stake_limit_minor', { mode: 'number' }),
   pendingLimits: jsonb('pending_limits'),
   pendingEffectiveAt: timestamp('pending_effective_at', { withTimezone: true }),
+  /** Sprint 20: deposit limits, same rules as stake limits (loosening waits 24h). */
+  dailyDepositLimitMinor: bigint('daily_deposit_limit_minor', { mode: 'number' }),
+  weeklyDepositLimitMinor: bigint('weekly_deposit_limit_minor', { mode: 'number' }),
+  monthlyDepositLimitMinor: bigint('monthly_deposit_limit_minor', { mode: 'number' }),
+  pendingDepositLimits: jsonb('pending_deposit_limits'),
+  pendingDepositEffectiveAt: timestamp('pending_deposit_effective_at', { withTimezone: true }),
   selfExcludedUntil: timestamp('self_excluded_until', { withTimezone: true }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

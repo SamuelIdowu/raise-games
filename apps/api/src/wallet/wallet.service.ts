@@ -6,7 +6,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { and, eq, inArray, isNull } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { db, schema } from '../db/client';
 import type { Tx } from '../db/tx';
@@ -16,6 +16,7 @@ import { LedgerService } from '../ledger/ledger.service';
 import { getStanding } from '../moderation/standing';
 import type { OutboxEvent } from '../realtime/outbox-relay';
 import { FlagsService } from './flags.service';
+import { type LimitPeriod, type Limits, limitPeriodStarts, settlePending } from './limits';
 import { ProviderRegistry } from './provider.registry';
 import type {
   CallbackHeaders,
@@ -113,6 +114,7 @@ export class WalletService {
       rules: rules as StakeRule[],
       currencyAllowed,
       realMoneyEnabled,
+      spendLimits: stakeMinor > 0 ? await this.stakeSpend(userId, currency) : [],
     });
   }
 
@@ -120,6 +122,98 @@ export class WalletService {
     const d = await this.checkStake(userId, stakeMinor, currency);
     if (!d.ok)
       throw new ForbiddenException({ message: d.message, code: d.code, capMinor: d.capMinor });
+  }
+
+  /**
+   * Sprint 20: the player's own stake limits and what they have staked in each window.
+   * Refunded stakes do not count; held and settled ones do.
+   */
+  async stakeSpend(
+    userId: string,
+    currency: string,
+    now = new Date(),
+  ): Promise<Array<{ period: LimitPeriod; limitMinor: number; usedMinor: number }>> {
+    const limits = await this.currentLimits(userId, now, 'stake');
+    const starts = limitPeriodStarts(now);
+    const out: Array<{ period: LimitPeriod; limitMinor: number; usedMinor: number }> = [];
+    for (const period of ['daily', 'weekly', 'monthly'] as const) {
+      const limitMinor = limits[period];
+      if (limitMinor === null) continue;
+      const [row] = await db
+        .select({ total: sql<string>`coalesce(sum(${schema.ledgerHolds.amountMinor}), 0)::text` })
+        .from(schema.ledgerHolds)
+        .where(
+          and(
+            eq(schema.ledgerHolds.userId, userId),
+            eq(schema.ledgerHolds.currency, currency),
+            inArray(schema.ledgerHolds.status, ['held', 'released']),
+            gte(schema.ledgerHolds.createdAt, starts[period]),
+          ),
+        );
+      out.push({ period, limitMinor, usedMinor: Number(row?.total ?? 0) });
+    }
+    return out;
+  }
+
+  /** Sprint 20: deposits credited to the player in each window with a deposit limit. */
+  async depositSpend(
+    userId: string,
+    currency: string,
+    now = new Date(),
+    tx?: Tx,
+  ): Promise<Array<{ period: LimitPeriod; limitMinor: number; usedMinor: number }>> {
+    const limits = await this.currentLimits(userId, now, 'deposit', tx);
+    const starts = limitPeriodStarts(now);
+    const out: Array<{ period: LimitPeriod; limitMinor: number; usedMinor: number }> = [];
+    for (const period of ['daily', 'weekly', 'monthly'] as const) {
+      const limitMinor = limits[period];
+      if (limitMinor === null) continue;
+      const { rows } = await (tx ?? db).execute<{ total: string }>(sql`
+        SELECT coalesce(sum(e.amount_minor), 0)::text AS total
+        FROM ledger_entries e
+        JOIN ledger_accounts a ON a.id = e.account_id
+        JOIN ledger_transactions t ON t.id = e.transaction_id
+        WHERE a.owner_id = ${userId} AND a.account_type = 'user_available'
+          AND a.currency = ${currency} AND t.kind = 'deposit'
+          AND e.created_at >= ${starts[period].toISOString()}`);
+      out.push({ period, limitMinor, usedMinor: Number(rows[0]?.total ?? 0) });
+    }
+    return out;
+  }
+
+  /** The player's stake or deposit limits now (a pending loosening applies once due). */
+  private async currentLimits(
+    userId: string,
+    now: Date,
+    kind: 'stake' | 'deposit',
+    tx?: Tx,
+  ): Promise<Limits> {
+    const [r] = await (tx ?? db)
+      .select()
+      .from(schema.limitSettings)
+      .where(eq(schema.limitSettings.userId, userId));
+    if (!r) return { daily: null, weekly: null, monthly: null };
+    const state =
+      kind === 'stake'
+        ? {
+            limits: {
+              daily: r.dailyStakeLimitMinor,
+              weekly: r.weeklyStakeLimitMinor,
+              monthly: r.monthlyStakeLimitMinor,
+            },
+            pending: r.pendingLimits as Partial<Limits> | null,
+            pendingEffectiveAt: r.pendingEffectiveAt,
+          }
+        : {
+            limits: {
+              daily: r.dailyDepositLimitMinor,
+              weekly: r.weeklyDepositLimitMinor,
+              monthly: r.monthlyDepositLimitMinor,
+            },
+            pending: r.pendingDepositLimits as Partial<Limits> | null,
+            pendingEffectiveAt: r.pendingDepositEffectiveAt,
+          };
+    return settlePending({ ...state, selfExcludedUntil: null }, now).limits;
   }
 
   /** Account restrictions that map to stake-limit rules ('fraud_limited', 'self_excluded'). */
@@ -671,6 +765,26 @@ export class WalletService {
       },
       tx,
     );
+    // Sprint 20: money that arrives past the player's own deposit limit cannot be refused
+    // (it has already moved), so it is credited and flagged for the moderation team.
+    const passed = (await this.depositSpend(userId, e.currency, new Date(), tx)).find(
+      (l) => l.usedMinor > l.limitMinor,
+    );
+    if (passed) {
+      this.logger.warn(
+        { event: 'rg.deposit_over_limit', userId, eventId, period: passed.period },
+        'deposit passed the player deposit limit',
+      );
+      await tx.insert(schema.auditLog).values({
+        id: uuidv7(),
+        actorId: null,
+        action: 'rg.deposit_over_limit',
+        objectType: 'user',
+        objectId: userId,
+        before: null,
+        after: { eventId, amountMinor: e.amountMinor, currency: e.currency, ...passed },
+      });
+    }
     await tx.insert(schema.outboxEvents).values({
       id: uuidv7(),
       type: 'wallet.deposit_received',

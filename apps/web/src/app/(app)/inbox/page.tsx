@@ -531,6 +531,7 @@ const TYPE_LABELS: Record<NotificationType, string> = {
   deposit_received: 'A deposit reaches your wallet',
   winnings_available: 'Winnings are ready to withdraw',
   withdrawal_update: 'Your withdrawal changes status',
+  kyc_result: 'Your identity check finishes',
 };
 
 const toTime = (m: number | null) =>

@@ -17,7 +17,8 @@ export type NotificationType =
   | 'new_direct_message'
   | 'deposit_received'
   | 'winnings_available'
-  | 'withdrawal_update';
+  | 'withdrawal_update'
+  | 'kyc_result';
 
 export interface NotificationItem {
   id: string;

@@ -176,6 +176,13 @@
       "when": 1795871888357,
       "tag": "0024_stage2_withdrawals",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795881171759,
+      "tag": "0025_stage2_kyc_rg",
+      "breakpoints": true
     }
   ]
 }

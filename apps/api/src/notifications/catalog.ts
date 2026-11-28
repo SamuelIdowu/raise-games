@@ -28,6 +28,8 @@ export const NOTIFICATION_TYPES = [
   'deposit_received',
   'winnings_available',
   'withdrawal_update',
+  // Sprint 20.
+  'kyc_result',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
@@ -242,6 +244,19 @@ export const CATALOG: Record<NotificationType, CatalogEntry> = {
     icon: 'wallet',
     title: (p) => WITHDRAWAL_COPY[String(p.status)]?.title ?? 'Your withdrawal was updated',
     body: (p) => WITHDRAWAL_COPY[String(p.status)]?.body ?? 'See your wallet for details.',
+    link: () => '/wallet',
+  },
+  kyc_result: {
+    group: 'account',
+    defaults: { push: true, email: true },
+    critical: true,
+    icon: 'shield',
+    title: (p) =>
+      p.outcome === 'verified' ? 'Your identity is verified' : 'We could not verify your identity',
+    body: (p) =>
+      p.outcome === 'verified'
+        ? 'Deposits, higher stakes and withdrawals are now open to you.'
+        : 'Check the details and try again from your wallet.',
     link: () => '/wallet',
   },
 };

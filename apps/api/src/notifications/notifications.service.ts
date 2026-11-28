@@ -58,6 +58,7 @@ export const NOTIFICATION_EVENT_TYPES = new Set([
   'wallet.deposit_received',
   'wallet.winnings_available',
   'withdrawal.updated',
+  'kyc.result',
 ]);
 
 /**
@@ -298,6 +299,12 @@ export class NotificationsService implements OnModuleInit {
         return [
           { userId, type, sourceKey: key, params: { amountMinor, currency: str('currency') } },
         ];
+      }
+      case 'kyc.result': {
+        const userId = str('userId');
+        const outcome = str('outcome');
+        if (!userId || (outcome !== 'verified' && outcome !== 'rejected')) return [];
+        return [{ userId, type: 'kyc_result', sourceKey: key, params: { outcome } }];
       }
       case 'withdrawal.updated': {
         const userId = str('userId');
