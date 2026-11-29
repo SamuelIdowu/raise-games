@@ -20,6 +20,7 @@ import { ZodValidationPipe } from '../shared/zod-validation.pipe';
 import { DepositsService } from './deposits.service';
 import { FlagsService } from './flags.service';
 import { WalletAccountService } from './wallet-account.service';
+import { ProviderRegistry } from './provider.registry';
 import { WalletService } from './wallet.service';
 import { WithdrawalsService } from './withdrawals.service';
 
@@ -63,6 +64,7 @@ export class WalletAccountController {
     private readonly deposits: DepositsService,
     private readonly withdrawals: WithdrawalsService,
     private readonly stakes: WalletService,
+    private readonly registry: ProviderRegistry,
   ) {}
 
   @Get()
@@ -91,6 +93,17 @@ export class WalletAccountController {
   ) {
     await this.gate(user.sub);
     return this.stakes.stakingInfo(user.sub, q.currency);
+  }
+
+  /** Sprint 22: banks for the add-account form, from the player's provider. */
+  @Get('banks')
+  async banks(@CurrentUser() user: AuthedUser) {
+    await this.gate(user.sub);
+    const [u] = await db
+      .select({ state: schema.users.jurisdictionState })
+      .from(schema.users)
+      .where(eq(schema.users.id, user.sub));
+    return (await this.registry.resolve(u?.state ?? null)).listBanks();
   }
 
   // ---------------------------------------------------------------- Sprint 19

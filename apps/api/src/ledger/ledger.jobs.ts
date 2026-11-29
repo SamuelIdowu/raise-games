@@ -3,6 +3,7 @@ import { Queue, Worker } from 'bullmq';
 import Redis from 'ioredis';
 import { env } from '../config/env.instance';
 import { PayoutsService } from '../wallet/payouts.service';
+import { ReconciliationService } from '../wallet/reconciliation.service';
 import { WithdrawalsService } from '../wallet/withdrawals.service';
 import { LedgerService } from './ledger.service';
 
@@ -18,6 +19,8 @@ export const LEDGER_QUEUE = 'ledger-checks';
  * has closed from pending to available (`PayoutsService.releaseDue`).
  * Sprint 19: `withdrawals-dispatch` runs every minute and sends approved withdrawals that
  * were not sent at approval time (a crash in between).
+ * Sprint 22: `withdrawals-status` (every 10 minutes) asks the provider about withdrawals
+ * stuck in processing; `reconcile` (02:30 Lagos) runs the reconciliation report.
  */
 @Injectable()
 export class LedgerJobs implements OnModuleInit, OnModuleDestroy {
@@ -30,6 +33,7 @@ export class LedgerJobs implements OnModuleInit, OnModuleDestroy {
     private readonly ledger: LedgerService,
     private readonly payouts: PayoutsService,
     private readonly withdrawals: WithdrawalsService,
+    private readonly reconciliation: ReconciliationService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -45,12 +49,20 @@ export class LedgerJobs implements OnModuleInit, OnModuleDestroy {
       await this.queue.upsertJobScheduler('net-zero', { pattern: '0 2 * * *', tz: 'Africa/Lagos' });
       await this.queue.upsertJobScheduler('payout-due', { every: 5 * 60_000 });
       await this.queue.upsertJobScheduler('withdrawals-dispatch', { every: 60_000 });
+      // Sprint 22: settle withdrawals stuck in processing; daily reconciliation.
+      await this.queue.upsertJobScheduler('withdrawals-status', { every: 10 * 60_000 });
+      await this.queue.upsertJobScheduler('reconcile', {
+        pattern: '30 2 * * *',
+        tz: 'Africa/Lagos',
+      });
       this.worker = new Worker(
         LEDGER_QUEUE,
         async (job) => {
           if (job.name === 'net-zero') return this.ledger.checkInvariants();
           if (job.name === 'payout-due') return this.payouts.releaseDue();
           if (job.name === 'withdrawals-dispatch') return this.withdrawals.dispatchApproved();
+          if (job.name === 'withdrawals-status') return this.withdrawals.reconcileProcessing();
+          if (job.name === 'reconcile') return this.reconciliation.reconcile();
           return null;
         },
         { connection: this.connection, concurrency: 1 },

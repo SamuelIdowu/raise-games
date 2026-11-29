@@ -182,6 +182,8 @@ export const walletApi = {
     apiFetch<Page<WalletHistoryItem>>(`/me/wallet/history${qs(q)}`),
   depositAccount: (currency = 'NGN') =>
     send<DepositAccount>('POST', `/me/wallet/deposit-account${qs({ currency })}`),
+  /** Sprint 22: banks for the add-account form, from the player's wallet provider. */
+  banks: () => apiFetch<Array<{ code: string; name: string }>>('/me/wallet/banks'),
   bankAccounts: () => apiFetch<BankAccount[]>('/me/wallet/bank-accounts'),
   addBankAccount: (body: { bankCode: string; accountNumber: string }) =>
     send<BankAccount>('POST', '/me/wallet/bank-accounts', body),

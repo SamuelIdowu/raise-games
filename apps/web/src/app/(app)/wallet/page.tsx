@@ -31,10 +31,10 @@ import { formatMinor, parseMajorToMinor } from '@/lib/money';
 import { useNow } from '@/lib/use-now';
 
 /**
- * Bank list for the account form. Codes are the CBN/NIBSS codes Monnify accepts; Sprint 22
- * replaces this with the provider's live bank list.
+ * Fallback bank list (CBN/NIBSS codes), used only if the provider's list cannot be loaded.
+ * Sprint 22: the form loads the live list from GET /me/wallet/banks.
  */
-const BANKS = [
+const FALLBACK_BANKS = [
   { value: '044', label: 'Access Bank' },
   { value: '023', label: 'Citibank' },
   { value: '050', label: 'Ecobank' },
@@ -395,7 +395,20 @@ function WithdrawCard(props: {
   toastOk: (title: string) => void;
 }) {
   const [adding, setAdding] = useState(false);
-  const [bankCode, setBankCode] = useState(BANKS[6]!.value);
+  const [banks, setBanks] = useState(FALLBACK_BANKS);
+  const [bankCode, setBankCode] = useState('058');
+  useEffect(() => {
+    let live = true;
+    walletApi
+      .banks()
+      .then((list) => {
+        if (live && list.length > 0) setBanks(list.map((b) => ({ value: b.code, label: b.name })));
+      })
+      .catch(() => undefined); // keep the fallback list
+    return () => {
+      live = false;
+    };
+  }, []);
   const [number, setNumber] = useState('');
   const [destinationId, setDestinationId] = useState<string>('');
   const [amount, setAmount] = useState('');
@@ -538,7 +551,7 @@ function WithdrawCard(props: {
         }
       >
         <div className="flex flex-col gap-3">
-          <Select label="Bank" value={bankCode} onChange={setBankCode} options={BANKS} />
+          <Select label="Bank" value={bankCode} onChange={setBankCode} options={banks} />
           <Input
             label="Account number"
             inputMode="numeric"
