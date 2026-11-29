@@ -6,27 +6,31 @@ import type { DisburseResult, ProviderCallback } from '../wallet-provider.port';
  * Sprint 22: everything Monnify-specific that is not an HTTP call, kept in one pure module
  * so the assumptions are in one place and tested.
  *
- * VERIFY AGAINST THE SANDBOX before go-live. Confirmed from Monnify's published docs
- * (search, 2026-11-29): the v2 reserved-account and v2 single-disbursement endpoints,
- * Bearer auth, the `monnify-signature` header (SHA-512 keyed with the client secret; the
- * docs' code samples use HMAC), the event names SUCCESSFUL_TRANSACTION,
- * SUCCESSFUL_DISBURSEMENT, FAILED_DISBURSEMENT and REVERSED_DISBURSEMENT, and that a name
- * enquiry comes before every disbursement. NOT confirmed (Monnify's docs site refuses
- * automated reads): the login, name-enquiry, status, banks and wallet-balance paths, the
- * exact eventData field names below, and that amounts are naira with kobo decimals.
+ * Checked against the Monnify sandbox on 2026-11-29 (scratch probe, real adapter):
+ * - login (/api/v1/auth/login → accessToken, expiresIn), banks (/api/v1/banks → code, name),
+ *   wallet balance (/api/v2/disbursements/wallet-balance → availableBalance, naira),
+ *   reserve account (POST v2; GET by reference 404s "Cannot find reserved account" when
+ *   absent; accounts[].bankName/accountNumber/accountName), single disbursement (amount in
+ *   naira; status PENDING_AUTHORIZATION when the wallet has 2FA on), transfer summary
+ *   (status, transactionReference, transactionDescription; 404 for an unknown reference).
+ * - Name enquiry: v1 is deprecated (HTTP 422); v2 is GET with accountNumber and bankCode
+ *   and answers 404 "Invalid account details supplied" for a bad account.
+ * Still to confirm: the v2 name-enquiry success field (`accountName` assumed) and the
+ * webhook eventData field names (needs a public webhook URL). Signature: HMAC-SHA512 of the
+ * raw body keyed with the client secret, as Monnify's code samples show.
  */
 
 export const MONNIFY = 'monnify';
 export const MONNIFY_SIGNATURE_HEADER = 'monnify-signature';
 
-/** API paths. Confirmed: reserveAccount, disburse. Others: verify in the sandbox. */
+/** API paths (all confirmed in the sandbox, 2026-11-29). */
 export const MONNIFY_PATHS = {
   login: '/api/v1/auth/login',
   reserveAccount: '/api/v2/bank-transfer/reserved-accounts',
   reservedAccount: (ref: string) =>
     `/api/v2/bank-transfer/reserved-accounts/${encodeURIComponent(ref)}`,
   validateAccount: (accountNumber: string, bankCode: string) =>
-    `/api/v1/disbursements/account/validate?accountNumber=${encodeURIComponent(accountNumber)}&bankCode=${encodeURIComponent(bankCode)}`,
+    `/api/v2/disbursements/account/validate?accountNumber=${encodeURIComponent(accountNumber)}&bankCode=${encodeURIComponent(bankCode)}`,
   disburse: '/api/v2/disbursements/single',
   disbursementSummary: (ref: string) =>
     `/api/v2/disbursements/single/summary?reference=${encodeURIComponent(ref)}`,

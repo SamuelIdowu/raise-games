@@ -50,7 +50,7 @@ describe('MonnifyAdapter', () => {
           { name: 'GTBank', code: '058' },
           { name: 'Access Bank', code: '044' },
         ]),
-      'GET /api/v1/disbursements/account/validate': () =>
+      'GET /api/v2/disbursements/account/validate': () =>
         ok({ accountNumber: '0123456789', accountName: 'OKAFOR CHIDI', bankCode: '058' }),
     });
     expect(await a.resolveBankAccount({ bankCode: '058', accountNumber: '0123456789' })).toEqual({
@@ -65,6 +65,18 @@ describe('MonnifyAdapter', () => {
     );
     expect(calls.filter((c) => c.path.startsWith('/api/v1/banks'))).toHaveLength(1);
     expect(calls.find((c) => c.path.includes('validate'))!.auth).toBe('Bearer tok-1');
+  });
+
+  it('an unknown bank account is a clear 400, not a server error', async () => {
+    const { a } = adapter({
+      'GET /api/v2/disbursements/account/validate': () => ({
+        status: 404,
+        json: { requestSuccessful: false, responseMessage: 'Invalid account details supplied' },
+      }),
+    });
+    await expect(
+      a.resolveBankAccount({ bankCode: '058', accountNumber: '0123456789' }),
+    ).rejects.toMatchObject({ status: 400 });
   });
 
   it('reserves an account only when the reference has none yet', async () => {

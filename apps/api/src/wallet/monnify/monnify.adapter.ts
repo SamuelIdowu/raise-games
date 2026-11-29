@@ -1,4 +1,9 @@
-import { Logger, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Logger,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { z } from 'zod';
 import type { LedgerService } from '../../ledger/ledger.service';
 import { LedgerBackedAdapter } from '../ledger-backed.adapter';
@@ -151,11 +156,22 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
   // ---------------------------------------------------------------- money out
 
   async resolveBankAccount(input: { bankCode: string; accountNumber: string }) {
-    const body = z
-      .object({ accountName: z.string().min(1) })
-      .parse(
-        await this.call('GET', MONNIFY_PATHS.validateAccount(input.accountNumber, input.bankCode)),
+    let raw: unknown;
+    try {
+      raw = await this.call(
+        'GET',
+        MONNIFY_PATHS.validateAccount(input.accountNumber, input.bankCode),
       );
+    } catch (error) {
+      // Monnify answers 404 "Invalid account details supplied" for an unknown account.
+      if (error instanceof MonnifyRejection && error.httpStatus < 500) {
+        throw new BadRequestException(
+          'We could not find that account. Check the account number and the bank.',
+        );
+      }
+      throw error;
+    }
+    const body = z.object({ accountName: z.string().min(1) }).parse(raw);
     const bank = (await this.listBanks()).find((b) => b.code === input.bankCode);
     return { accountName: body.accountName, bankName: bank?.name ?? null };
   }
