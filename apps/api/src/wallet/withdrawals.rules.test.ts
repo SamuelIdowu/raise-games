@@ -47,9 +47,11 @@ describe('withdrawal state machine', () => {
     expect(canTransition('requested', 'processing')).toBe(false);
     expect(canTransition('review', 'processing')).toBe(false);
     expect(canTransition('processing', 'rejected')).toBe(false);
-    for (const end of ['paid', 'rejected', 'reversed'] as const) {
+    for (const end of ['rejected', 'reversed'] as const) {
       for (const to of WITHDRAWAL_STATUSES) expect(canTransition(end, to)).toBe(false);
     }
+    // Paid is final except for a provider reversal (Sprint 22).
+    expect(WITHDRAWAL_STATUSES.filter((to) => canTransition('paid', to))).toEqual(['reversed']);
   });
 });
 

@@ -789,6 +789,7 @@ export class WalletService {
         return this.applyDeposit(tx, providerName, verified.eventId, e);
       case 'withdrawal_paid':
       case 'withdrawal_failed':
+      case 'withdrawal_reversed':
         return this.withdrawals.applyProviderResult(tx, verified.eventId, e);
       case 'ignored':
         return 'ignored';

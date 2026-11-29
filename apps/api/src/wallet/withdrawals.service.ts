@@ -455,7 +455,10 @@ export class WithdrawalsService {
   async applyProviderResult(
     tx: Tx,
     eventId: string,
-    event: Extract<ProviderCallback, { kind: 'withdrawal_paid' | 'withdrawal_failed' }>,
+    event: Extract<
+      ProviderCallback,
+      { kind: 'withdrawal_paid' | 'withdrawal_failed' | 'withdrawal_reversed' }
+    >,
   ): Promise<string> {
     const [w] = await tx
       .select()
@@ -479,9 +482,81 @@ export class WithdrawalsService {
       await this.markPaid(tx, w, { type: 'provider_event', id: eventId }, event.providerReference);
       return 'applied';
     }
+    if (event.kind === 'withdrawal_reversed' && w.status === 'paid') {
+      // The money came back to the platform wallet after it was paid: give it back to
+      // the player (clearing → available) and mark the withdrawal returned.
+      const posted = await this.ledger.post(
+        {
+          idempotencyKey: `withdrawal:${w.id}:reversed`,
+          kind: 'withdrawal_return',
+          currency: w.currency,
+          legs: [
+            {
+              account: { type: 'provider_clearing', owner: w.provider },
+              amountMinor: -w.amountMinor,
+            },
+            { account: { type: 'user_available', owner: w.userId }, amountMinor: w.amountMinor },
+          ],
+          reference: { type: 'provider_event', id: eventId },
+        },
+        tx,
+      );
+      await this.move(tx, w, 'reversed', null, {
+        failureReason: event.reason,
+        settleTransactionId: posted.id,
+      });
+      return 'applied';
+    }
     if (w.status !== 'processing') return 'recorded';
     await this.move(tx, w, 'failed', null, { failureReason: event.reason });
     return 'recorded';
+  }
+
+  /**
+   * Sprint 22: ask the provider about withdrawals stuck in processing (a lost callback, or
+   * a timeout when sending). Settles them exactly as the callback would have.
+   */
+  async reconcileProcessing(olderThanMs = 30 * 60_000, limit = 50): Promise<number> {
+    const rows = await db
+      .select({ id: schema.withdrawals.id, provider: schema.withdrawals.provider })
+      .from(schema.withdrawals)
+      .where(
+        and(
+          eq(schema.withdrawals.status, 'processing'),
+          lt(schema.withdrawals.updatedAt, new Date(Date.now() - olderThanMs)),
+        ),
+      )
+      .limit(limit);
+    let settled = 0;
+    for (const r of rows) {
+      let result: Awaited<ReturnType<ReturnType<ProviderRegistry['byName']>['disbursementStatus']>>;
+      try {
+        result = await this.providers.byName(r.provider).disbursementStatus(r.id);
+      } catch (error) {
+        this.logger.error(
+          { event: 'withdrawal.status_error', withdrawalId: r.id },
+          `status lookup failed: ${(error as Error).message}`,
+        );
+        continue;
+      }
+      if (result.status !== 'paid' && result.status !== 'failed') continue;
+      const final = result;
+      await db.transaction(async (tx) => {
+        const [w] = await tx
+          .select()
+          .from(schema.withdrawals)
+          .where(eq(schema.withdrawals.id, r.id))
+          .for('update');
+        if (!w || w.status !== 'processing') return;
+        if (final.status === 'paid') {
+          await this.markPaid(tx, w, { type: 'withdrawal', id: w.id }, final.providerReference);
+        } else if (final.status === 'failed') {
+          await this.move(tx, w, 'failed', null, { failureReason: final.reason });
+        }
+        settled++;
+      });
+    }
+    return settled;
   }
 
   // ---------------------------------------------------------------- moderator decisions

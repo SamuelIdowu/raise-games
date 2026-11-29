@@ -61,6 +61,10 @@ export interface WalletProviderPort {
     userId: string;
     currency: string;
     accountName: string;
+    /** Sprint 22: Monnify asks for an email and (CBN rule) a BVN or NIN. */
+    customerEmail?: string;
+    bvn?: string;
+    nin?: string;
   }): Promise<{ bankName: string; accountNumber: string; accountName: string }>;
 
   /** Bank account name enquiry, before a payout destination is saved. */
@@ -82,6 +86,21 @@ export interface WalletProviderPort {
     accountName: string;
     narration: string;
   }): Promise<DisburseResult>;
+
+  /**
+   * Sprint 22: where a transfer stands at the provider, for withdrawals stuck in
+   * processing (a lost callback, or a timeout when sending).
+   */
+  disbursementStatus(reference: string): Promise<DisburseResult | { status: 'unknown' }>;
+
+  /** Sprint 22: banks a player can withdraw to (code + name), from the provider. */
+  listBanks(): Promise<Array<{ code: string; name: string }>>;
+
+  /**
+   * Sprint 22: money the provider holds for the platform in this currency, in minor
+   * units, for daily reconciliation against `provider:<name>:clearing`.
+   */
+  walletBalance(currency: string): Promise<number>;
 }
 
 export type CallbackHeaders = Record<string, string | string[] | undefined>;
@@ -111,4 +130,6 @@ export type ProviderCallback =
     }
   | { kind: 'withdrawal_paid'; withdrawalId: string; providerReference?: string }
   | { kind: 'withdrawal_failed'; withdrawalId: string; reason: string }
+  /** Sprint 22: the provider returned a transfer's money to the platform wallet. */
+  | { kind: 'withdrawal_reversed'; withdrawalId: string; reason: string }
   | { kind: 'ignored' };

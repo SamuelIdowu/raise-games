@@ -38,6 +38,17 @@ const envSchema = z.object({
    */
   MOCK_PROVIDER_WEBHOOK_SECRET: z.string().min(16).optional(),
   /**
+   * Sprint 22: Monnify (first live wallet provider, owner decision 2026-11-28). The adapter
+   * registers only when all of these are set, and is used only where the
+   * `live_wallet_provider` flag is on. Sandbox: https://sandbox.monnify.com.
+   */
+  MONNIFY_BASE_URL: blankAsUnset(z.url().optional()),
+  MONNIFY_API_KEY: blankAsUnset(z.string().min(8).optional()),
+  MONNIFY_SECRET_KEY: blankAsUnset(z.string().min(8).optional()),
+  MONNIFY_CONTRACT_CODE: blankAsUnset(z.string().min(4).optional()),
+  /** The merchant wallet account number disbursements are paid from. */
+  MONNIFY_WALLET_ACCOUNT: blankAsUnset(z.string().min(6).optional()),
+  /**
    * Sprint 15: new WebSocket handshakes allowed per IP per minute. 60 suits players
    * (several devices behind one carrier NAT); load generators raise it on staging.
    */

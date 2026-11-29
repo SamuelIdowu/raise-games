@@ -25,7 +25,8 @@ const TRANSITIONS: Record<WithdrawalStatus, readonly WithdrawalStatus[]> = {
   approved: ['processing'],
   processing: ['paid', 'failed'],
   failed: ['approved', 'reversed'],
-  paid: [],
+  // Sprint 22: the provider returned a paid transfer's money (REVERSED_DISBURSEMENT).
+  paid: ['reversed'],
   rejected: [],
   reversed: [],
 };

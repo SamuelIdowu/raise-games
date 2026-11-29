@@ -29,6 +29,8 @@ export class DepositsService {
         tier: schema.users.identityTier,
         verifiedName: schema.users.verifiedName,
         displayName: schema.users.displayName,
+        email: schema.users.email,
+        emailVerifiedAt: schema.users.emailVerifiedAt,
       })
       .from(schema.users)
       .where(eq(schema.users.id, userId));
@@ -60,6 +62,7 @@ export class DepositsService {
       userId,
       currency,
       accountName: u.verifiedName ?? u.displayName ?? 'RAISE player',
+      ...(u.email && u.emailVerifiedAt ? { customerEmail: u.email } : {}),
     });
     await db
       .insert(schema.depositChannels)

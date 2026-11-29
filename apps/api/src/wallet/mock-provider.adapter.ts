@@ -6,8 +6,6 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { z } from 'zod';
-import type { Tx } from '../db/tx';
-import { holdLegs, refundLegs, releaseLegs } from '../ledger/ledger.math';
 import { LedgerService } from '../ledger/ledger.service';
 import type {
   CallbackHeaders,
@@ -17,6 +15,8 @@ import type {
   WalletProviderPort,
 } from './wallet-provider.port';
 import { SIGNATURE_HEADER, verifySignature } from './webhook-signature';
+import { NG_BANKS } from './banks';
+import { LedgerBackedAdapter } from './ledger-backed.adapter';
 
 export const MOCK_PROVIDER = 'mock';
 
@@ -29,63 +29,11 @@ export const MOCK_PROVIDER = 'mock';
  * run the whole deposit → stake → withdraw flow. Results arrive as signed mock webhooks.
  */
 @Injectable()
-export class MockProviderAdapter implements WalletProviderPort {
+export class MockProviderAdapter extends LedgerBackedAdapter implements WalletProviderPort {
   readonly name = MOCK_PROVIDER;
 
-  constructor(private readonly ledger: LedgerService) {}
-
-  async hold(
-    input: { key: string; userId: string; currency: string; amountMinor: number },
-    tx: Tx,
-  ): Promise<string | null> {
-    if (input.amountMinor === 0) return null;
-    const posted = await this.ledger.post(
-      {
-        idempotencyKey: input.key,
-        kind: 'hold',
-        currency: input.currency,
-        legs: holdLegs(input.userId, input.amountMinor),
-      },
-      tx,
-    );
-    return posted.id;
-  }
-
-  async release(
-    input: Parameters<WalletProviderPort['release']>[0],
-    tx: Tx,
-  ): Promise<string | null> {
-    if (input.holds.every((h) => h.amountMinor === 0)) return null;
-    const posted = await this.ledger.post(
-      {
-        idempotencyKey: input.key,
-        kind: 'release',
-        currency: input.currency,
-        legs: releaseLegs(input.holds, input.winnerUserId, input.feeBps),
-        reference: { type: 'match', id: input.matchId },
-      },
-      tx,
-    );
-    return posted.id;
-  }
-
-  async refund(input: Parameters<WalletProviderPort['refund']>[0], tx: Tx): Promise<string | null> {
-    if (input.holds.every((h) => h.amountMinor === 0)) return null;
-    const posted = await this.ledger.post(
-      {
-        idempotencyKey: input.key,
-        kind: 'refund',
-        currency: input.currency,
-        legs: refundLegs(input.holds),
-        reference: input.reference,
-      },
-      tx,
-    );
-    return posted.id;
-  }
-
-  async reverse(input: { key: string; transactionId: string }, tx: Tx): Promise<string> {
-    return (await this.ledger.reverse(input.transactionId, input.key, tx)).id;
+  constructor(ledger: LedgerService) {
+    super(ledger);
   }
 
   // ---------------------------------------------------------------- money movement (Sprint 19)
@@ -135,8 +83,29 @@ export class MockProviderAdapter implements WalletProviderPort {
 
   async disburse(input: { reference: string }): Promise<DisburseResult> {
     const failure = mockDisburseFailures.shift();
-    if (failure) return { status: 'failed', providerReference: null, reason: failure };
-    return { status: 'processing', providerReference: `mock-${input.reference}` };
+    const result: DisburseResult = failure
+      ? { status: 'failed', providerReference: null, reason: failure }
+      : { status: 'processing', providerReference: `mock-${input.reference}` };
+    mockTransfers.set(input.reference, result);
+    return result;
+  }
+
+  // ---------------------------------------------------------------- Sprint 22
+
+  async disbursementStatus(reference: string): Promise<DisburseResult | { status: 'unknown' }> {
+    return mockTransfers.get(reference) ?? { status: 'unknown' };
+  }
+
+  async listBanks() {
+    return NG_BANKS;
+  }
+
+  /** What the mock "provider" holds: the mirror image of its clearing account. */
+  async walletBalance(currency: string): Promise<number> {
+    return -(await this.ledger.balance(
+      { type: 'provider_clearing', owner: MOCK_PROVIDER },
+      currency,
+    ));
   }
 }
 
@@ -159,6 +128,7 @@ const depositData = z
   .refine((d) => d.userId || d.channelReference, 'userId or channelReference');
 const paidData = z.object({ withdrawalId: z.uuid(), providerReference: z.string().optional() });
 const failedData = z.object({ withdrawalId: z.uuid(), reason: z.string().min(1).max(500) });
+const reversedData = failedData;
 
 /** Throws (→ 401 malformed) when a known event type carries the wrong data. */
 function toCallback(e: z.infer<typeof mockEvent>): ProviderCallback {
@@ -169,6 +139,8 @@ function toCallback(e: z.infer<typeof mockEvent>): ProviderCallback {
       return { kind: 'withdrawal_paid', ...paidData.parse(e.data) };
     case 'withdrawal.failed':
       return { kind: 'withdrawal_failed', ...failedData.parse(e.data) };
+    case 'withdrawal.reversed':
+      return { kind: 'withdrawal_reversed', ...reversedData.parse(e.data) };
     default:
       return { kind: 'ignored' };
   }
@@ -177,6 +149,8 @@ function toCallback(e: z.infer<typeof mockEvent>): ProviderCallback {
 /** Test and staging hooks: the name a mock name enquiry returns, and forced failures. */
 const mockAccountNames = new Map<string, string>();
 const mockDisburseFailures: string[] = [];
+/** What each mock transfer did, so status lookups can answer (tests can override). */
+const mockTransfers = new Map<string, DisburseResult>();
 
 export const mockProviderControls = {
   setAccountName(bankCode: string, accountNumber: string, name: string) {
@@ -184,5 +158,9 @@ export const mockProviderControls = {
   },
   failNextDisburse(reason: string) {
     mockDisburseFailures.push(reason);
+  },
+  /** Make a later status lookup report this result (a lost callback in tests). */
+  setTransferStatus(reference: string, result: DisburseResult) {
+    mockTransfers.set(reference, result);
   },
 };
