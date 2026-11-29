@@ -58,6 +58,8 @@ export const users = pgTable(
     identityTier: identityTierEnum('identity_tier').notNull().default('tier1_phone_verified'),
     kycStatus: kycStatusEnum('kyc_status').notNull().default('none'),
     ageVerificationStatus: ageStatusEnum('age_verification_status').notNull().default('pending'),
+    /** Sprint 19: legal name from a verified KYC check; compared with bank account names. */
+    verifiedName: text('verified_name'),
     role: roleEnum('role').notNull().default('player'),
     tosVersionAccepted: text('tos_version_accepted'),
     /** Sprint 12: staff TOTP secret, AES-256-GCM encrypted (shared/secret-box). */
@@ -220,7 +222,7 @@ export const ledgerAccounts = pgTable(
   {
     id: uuid('id').primaryKey(),
     accountRef: text('account_ref').notNull(),
-    /** 'user_available' | 'user_held' | 'platform_fee' | 'provider_clearing' */
+    /** 'user_available' | 'user_held' | 'user_pending' | 'user_withdrawing' | 'platform_fee' | 'provider_clearing' */
     accountType: text('account_type').notNull(),
     /** Owning user for user_* accounts. */
     ownerId: uuid('owner_id').references(() => users.id),
@@ -242,7 +244,7 @@ export const ledgerTransactions = pgTable(
   {
     id: uuid('id').primaryKey(),
     idempotencyKey: text('idempotency_key').notNull(),
-    /** 'hold' | 'release' | 'refund' | 'deposit' | 'withdrawal' | 'reversal' | 'adjustment' */
+    /** See TransactionKind in ledger.math.ts (hold, release, refund, payout, deposit, …). */
     kind: text('kind').notNull(),
     currency: text('currency').notNull(),
     /** What caused it, e.g. ('match', matchId) or ('provider_event', eventId). */
@@ -279,6 +281,8 @@ export const ledgerEntries = pgTable(
   },
   (t) => [
     index('ledger_entries_account_idx').on(t.accountId),
+    // Sprint 18: wallet history pages newest-first per account (ids are UUIDv7).
+    index('ledger_entries_account_id_idx').on(t.accountId, t.id),
     index('ledger_entries_transaction_idx').on(t.transactionId),
   ],
 );
@@ -545,6 +549,203 @@ export const ledgerHolds = pgTable(
   ],
 );
 
+/**
+ * Sprint 18: winnings waiting out the dispute window. A release posts held → pending and
+ * writes one row; the payout job moves pending → available once `release_after` has passed
+ * and the match has no active dispute. A reversed settlement cancels its row (or, if it was
+ * already paid out, reverses the payout first).
+ */
+export const payoutReleases = pgTable(
+  'payout_releases',
+  {
+    id: uuid('id').primaryKey(),
+    matchId: uuid('match_id')
+      .notNull()
+      .references(() => matches.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    currency: text('currency').notNull(),
+    amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
+    /** The release posting (held → pending) this row pays out. */
+    settleTransactionId: uuid('settle_transaction_id')
+      .notNull()
+      .references(() => ledgerTransactions.id),
+    releaseAfter: timestamp('release_after', { withTimezone: true }).notNull(),
+    /** 'pending' | 'paid' | 'cancelled' */
+    status: text('status').notNull().default('pending'),
+    /** The payout posting (pending → available), once paid. */
+    payoutTransactionId: uuid('payout_transaction_id').references(() => ledgerTransactions.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('payout_releases_settle_uq').on(t.settleTransactionId),
+    index('payout_releases_due_idx').on(t.status, t.releaseAfter),
+    index('payout_releases_match_idx').on(t.matchId),
+    index('payout_releases_user_idx').on(t.userId, t.createdAt),
+  ],
+);
+
+/**
+ * Sprint 19: where a player sends money in. For Monnify this is a reserved (virtual) bank
+ * account per player; the provider's deposit callback names the account reference, which
+ * resolves to the player here. One per player and provider.
+ */
+export const depositChannels = pgTable(
+  'deposit_channels',
+  {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    currency: text('currency').notNull(),
+    /** Our reference for the channel at the provider (Monnify accountReference). */
+    reference: text('reference').notNull(),
+    bankName: text('bank_name').notNull(),
+    accountNumber: text('account_number').notNull(),
+    accountName: text('account_name').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('deposit_channels_user_provider_uq').on(t.userId, t.provider, t.currency),
+    uniqueIndex('deposit_channels_provider_reference_uq').on(t.provider, t.reference),
+  ],
+);
+
+/**
+ * Sprint 19: a bank account a player withdraws to. The number is encrypted at rest
+ * (shared/secret-box); `account_fingerprint` (HMAC) dedupes without decrypting. The name
+ * comes from the provider's name enquiry and is compared with the KYC name.
+ */
+export const payoutDestinations = pgTable(
+  'payout_destinations',
+  {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    bankCode: text('bank_code').notNull(),
+    bankName: text('bank_name'),
+    accountNumberEnc: text('account_number_enc').notNull(),
+    accountFingerprint: text('account_fingerprint').notNull(),
+    accountLast4: text('account_last4').notNull(),
+    accountName: text('account_name').notNull(),
+    /** 'match' | 'mismatch' | 'unknown' (no verified name yet) */
+    nameMatch: text('name_match').notNull(),
+    /** Anti-takeover waiting period: no withdrawal to a new account before this time. */
+    usableAfter: timestamp('usable_after', { withTimezone: true }).notNull(),
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('payout_destinations_user_idx').on(t.userId),
+    uniqueIndex('payout_destinations_active_uq')
+      .on(t.userId, t.bankCode, t.accountFingerprint)
+      .where(sql`${t.removedAt} IS NULL`),
+  ],
+);
+
+/** Sprint 19: withdrawal limits as data (owner decision); no active row = no withdrawals. */
+export const withdrawalLimitRules = pgTable(
+  'withdrawal_limit_rules',
+  {
+    id: uuid('id').primaryKey(),
+    /** 'tier' (key = identity tier) | 'default' (key = 'default') */
+    scope: text('scope').notNull(),
+    key: text('key').notNull(),
+    currency: text('currency').notNull(),
+    minMinor: bigint('min_minor', { mode: 'number' }).notNull(),
+    maxPerRequestMinor: bigint('max_per_request_minor', { mode: 'number' }).notNull(),
+    dailyMaxMinor: bigint('daily_max_minor', { mode: 'number' }).notNull(),
+    monthlyMaxMinor: bigint('monthly_max_minor', { mode: 'number' }).notNull(),
+    reviewThresholdMinor: bigint('review_threshold_minor', { mode: 'number' }).notNull(),
+    secondApproverThresholdMinor: bigint('second_approver_threshold_minor', {
+      mode: 'number',
+    }).notNull(),
+    destinationCooldownHours: integer('destination_cooldown_hours').notNull().default(24),
+    version: integer('version').notNull().default(1),
+    active: boolean('active').notNull().default(false),
+    createdById: uuid('created_by_id').references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('withdrawal_limit_rules_uq').on(t.scope, t.key, t.currency, t.version)],
+);
+
+/**
+ * Sprint 19: a withdrawal and where it is in the ADR 0006 state machine
+ * (withdrawals.rules.ts). Money moves available → withdrawing at request, withdrawing →
+ * provider clearing when paid, and back to available on reject or give-up.
+ */
+export const withdrawals = pgTable(
+  'withdrawals',
+  {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    destinationId: uuid('destination_id')
+      .notNull()
+      .references(() => payoutDestinations.id),
+    provider: text('provider').notNull(),
+    currency: text('currency').notNull(),
+    amountMinor: bigint('amount_minor', { mode: 'number' }).notNull(),
+    status: text('status').notNull().default('requested'),
+    reviewReasons: jsonb('review_reasons').notNull().default([]),
+    needsSecondApprover: boolean('needs_second_approver').notNull().default(false),
+    /** Client key; a retried request returns the same withdrawal. */
+    idempotencyKey: text('idempotency_key').notNull(),
+    requestTransactionId: uuid('request_transaction_id').references(() => ledgerTransactions.id),
+    /** The paid (→ clearing) or returned (→ available) posting. */
+    settleTransactionId: uuid('settle_transaction_id').references(() => ledgerTransactions.id),
+    providerReference: text('provider_reference'),
+    attempts: integer('attempts').notNull().default(0),
+    failureReason: text('failure_reason'),
+    approvedById: uuid('approved_by_id').references(() => users.id),
+    secondApprovedById: uuid('second_approved_by_id').references(() => users.id),
+    decidedById: uuid('decided_by_id').references(() => users.id),
+    decisionNote: text('decision_note'),
+    paidAt: timestamp('paid_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('withdrawals_user_key_uq').on(t.userId, t.idempotencyKey),
+    index('withdrawals_status_idx').on(t.status, t.createdAt),
+    index('withdrawals_user_idx').on(t.userId, t.createdAt),
+  ],
+);
+
+/**
+ * Sprint 20: one identity check with the KYC provider. The provider's callback names the
+ * session reference, never the player, so a forged user id cannot verify someone else.
+ */
+export const kycSessions = pgTable(
+  'kyc_sessions',
+  {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider').notNull(),
+    /** 'tier2' | 'tier3' */
+    level: text('level').notNull(),
+    reference: text('reference').notNull(),
+    /** Hosted-flow URL the player opens, if the provider has one. */
+    url: text('url'),
+    /** 'started' | 'verified' | 'rejected' */
+    status: text('status').notNull().default('started'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('kyc_sessions_provider_reference_uq').on(t.provider, t.reference),
+    index('kyc_sessions_user_idx').on(t.userId, t.createdAt),
+  ],
+);
+
 /** F13.2: every provider webhook, stored before processing; (provider, event_id) dedupes. */
 export const providerWebhookEvents = pgTable(
   'provider_webhook_events',
@@ -596,6 +797,12 @@ export const limitSettings = pgTable('limit_settings', {
   monthlyStakeLimitMinor: bigint('monthly_stake_limit_minor', { mode: 'number' }),
   pendingLimits: jsonb('pending_limits'),
   pendingEffectiveAt: timestamp('pending_effective_at', { withTimezone: true }),
+  /** Sprint 20: deposit limits, same rules as stake limits (loosening waits 24h). */
+  dailyDepositLimitMinor: bigint('daily_deposit_limit_minor', { mode: 'number' }),
+  weeklyDepositLimitMinor: bigint('weekly_deposit_limit_minor', { mode: 'number' }),
+  monthlyDepositLimitMinor: bigint('monthly_deposit_limit_minor', { mode: 'number' }),
+  pendingDepositLimits: jsonb('pending_deposit_limits'),
+  pendingDepositEffectiveAt: timestamp('pending_deposit_effective_at', { withTimezone: true }),
   selfExcludedUntil: timestamp('self_excluded_until', { withTimezone: true }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

@@ -5,12 +5,12 @@ import {
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
-import { and, desc, eq, gt, ilike, inArray, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, ilike, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
 import { db, schema } from '../db/client';
 import { cursorSchemas, decodeCursor, encodeCursor } from '../shared/cursor';
 import { escapeLike } from '../shared/like';
 import { toChallengeCard, type ChallengeCardDto, type GroupMember } from './challenges.mapper';
-import { canonicalPair, ratingGapBetween } from './pairing';
+import { canonicalPair, ratingGapBetween, stakedGapDecision } from './pairing';
 import { scheduleChallengeExpiry, cancelChallengeExpiry } from './challenges.queue';
 import type { BoardQuery, CreateChallengeRequest } from './challenges.schemas';
 import { v7 as uuidv7 } from 'uuid';
@@ -101,6 +101,12 @@ export class ChallengesService {
       conditions.push(eq(schema.challenges.status, 'open'));
       conditions.push(gt(schema.challenges.acceptanceDeadline, now));
     }
+    if (query.minStake !== undefined) {
+      conditions.push(gte(schema.challenges.stakeAmountMinor, query.minStake));
+    }
+    if (query.maxStake !== undefined) {
+      conditions.push(lte(schema.challenges.stakeAmountMinor, query.maxStake));
+    }
     if (query.campus) {
       conditions.push(ilike(schema.gameProfiles.campus, `%${escapeLike(query.campus)}%`));
     }
@@ -179,8 +185,27 @@ export class ChallengesService {
       );
 
     const groups = await groupsFor(page.map((row) => row.id));
+    // Sprint 21: the viewer's rating gap to each poster, for the staked-play warning.
+    const gameIds = [...new Set(page.map((row) => row.gameId))];
+    const myRatings = new Map(
+      gameIds.length === 0
+        ? []
+        : (
+            await db
+              .select({ gameId: schema.gameProfiles.gameId, rating: schema.gameProfiles.rating })
+              .from(schema.gameProfiles)
+              .where(
+                and(
+                  eq(schema.gameProfiles.userId, viewerId),
+                  inArray(schema.gameProfiles.gameId, gameIds),
+                ),
+              )
+          ).map((r) => [r.gameId, r.rating]),
+    );
     return {
-      items: page.map((row) => toChallengeCard(row, viewerId, now, groups.get(row.id))),
+      items: page.map((row) =>
+        toChallengeCard(row, viewerId, now, groups.get(row.id), myRatings.get(row.gameId)),
+      ),
       nextCursor:
         hasMore && last
           ? encodeCursor({ createdAt: last.createdAt.toISOString(), id: last.id })
@@ -275,7 +300,7 @@ export class ChallengesService {
     // Every invited player must play this game.
     if (requested.length > 0) {
       const withProfile = await db
-        .select({ userId: schema.gameProfiles.userId })
+        .select({ userId: schema.gameProfiles.userId, rating: schema.gameProfiles.rating })
         .from(schema.gameProfiles)
         .where(
           and(
@@ -289,6 +314,14 @@ export class ChallengesService {
             ? 'Target player must have a game profile for this game'
             : 'Every player in the group must have a game profile for this game',
         );
+      }
+      // Sprint 21 (ADR 0003 §4): a staked challenge cannot be offered across a 400+ gap.
+      // (The 200+ confirmation happens on accept, where the acceptor sees the gap.)
+      const widest = Math.max(
+        ...withProfile.map((p) => ratingGapBetween(posterProfile[0]!.rating, p.rating)),
+      );
+      if (stakedGapDecision(widest, input.stakeAmountMinor ?? 0) === 'blocked') {
+        assertStakedGap(widest, input.stakeAmountMinor ?? 0, true);
       }
     }
 
@@ -305,6 +338,11 @@ export class ChallengesService {
     // Sprint 13: tier caps, restrictions and jurisdiction flags (a zero stake always passes
     // unless the currency is not allowed in the poster's state).
     await this.wallet.assertStake(posterId, input.stakeAmountMinor ?? 0, input.currency ?? 'NGN');
+    // Sprint 19: the challenge keeps the fee schedule active when it was created.
+    const feeScheduleVersion = await this.wallet.feeScheduleVersionFor(
+      input.currency ?? 'NGN',
+      input.stakeAmountMinor ?? 0,
+    );
 
     const acceptanceDeadline = new Date(Date.now() + ACCEPTANCE_WINDOW_MS);
     const id = uuidv7();
@@ -325,7 +363,7 @@ export class ChallengesService {
           acceptanceDeadline,
           stakeAmountMinor: input.stakeAmountMinor ?? 0,
           currency: input.currency ?? 'NGN',
-          feeScheduleVersion: 1,
+          feeScheduleVersion,
           ratingGap: null,
           repeatPairCount: 0,
           version: 1,
@@ -338,6 +376,15 @@ export class ChallengesService {
             .insert(schema.challengeTargets)
             .values(groupIds.map((userId) => ({ challengeId: id, userId, createdAt: now })));
         }
+        // Sprint 18: the poster's stake is held now, in this transaction, so an open
+        // challenge is always backed by money. A short balance refuses the create (409).
+        await this.wallet.holdStake(tx, {
+          challengeId: id,
+          matchId: null,
+          userId: posterId,
+          currency: input.currency ?? 'NGN',
+          amountMinor: input.stakeAmountMinor ?? 0,
+        });
         await tx.insert(schema.outboxEvents).values({
           id: uuidv7(),
           type: 'challenge.created',
@@ -464,7 +511,19 @@ export class ChallengesService {
     }
 
     const group = (await groupsFor([row.id])).get(row.id);
-    const card = toChallengeCard(row, viewerId ?? '', now, group);
+    const [mine] = viewerId
+      ? await db
+          .select({ rating: schema.gameProfiles.rating })
+          .from(schema.gameProfiles)
+          .where(
+            and(
+              eq(schema.gameProfiles.userId, viewerId),
+              eq(schema.gameProfiles.gameId, row.gameId),
+            ),
+          )
+          .limit(1)
+      : [];
+    const card = toChallengeCard(row, viewerId ?? '', now, group, mine?.rating);
     return {
       ...card,
       rules: row.rules,
@@ -482,7 +541,11 @@ export class ChallengesService {
    * Idempotent for the winner: a retry by the player who already accepted returns the
    * same match instead of 409.
    */
-  async acceptChallenge(challengeId: string, acceptorId: string): Promise<{ matchId: string }> {
+  async acceptChallenge(
+    challengeId: string,
+    acceptorId: string,
+    opts: { confirmRatingGap?: boolean } = {},
+  ): Promise<{ matchId: string }> {
     const [c] = await db
       .select({
         id: schema.challenges.id,
@@ -523,7 +586,11 @@ export class ChallengesService {
     await this.wallet.assertStake(acceptorId, c.stakeAmountMinor, c.currency);
 
     const profiles = await db
-      .select({ id: schema.gameProfiles.id, userId: schema.gameProfiles.userId })
+      .select({
+        id: schema.gameProfiles.id,
+        userId: schema.gameProfiles.userId,
+        rating: schema.gameProfiles.rating,
+      })
       .from(schema.gameProfiles)
       .where(
         and(
@@ -541,6 +608,10 @@ export class ChallengesService {
     }
     if (!posterProfile) throw new ConflictException('Poster no longer has a profile for this game');
 
+    // Sprint 21 (ADR 0003 §4): staked play across a large rating gap.
+    const ratingGap = ratingGapBetween(posterProfile.rating, acceptorProfile.rating);
+    assertStakedGap(ratingGap, c.stakeAmountMinor, opts.confirmRatingGap === true);
+
     const now = new Date();
     const matchId = uuidv7();
     const won = await db.transaction(async (tx) => {
@@ -550,6 +621,7 @@ export class ChallengesService {
           status: 'accepted',
           acceptedById: acceptorId,
           acceptedAt: now,
+          ratingGap,
           version: sql`${schema.challenges.version} + 1`,
           updatedAt: now,
         })
@@ -611,6 +683,25 @@ export class ChallengesService {
           createdAt: now,
         },
       ]);
+
+      // Sprint 18: both stakes are held before the match commits. The poster's normally
+      // exists since create (this only attaches the match); the acceptor's is placed now,
+      // and a short balance rolls the whole accept back (409 insufficient_balance).
+      await this.wallet.holdStake(tx, {
+        challengeId,
+        matchId,
+        userId: c.posterId,
+        currency: c.currency,
+        amountMinor: c.stakeAmountMinor,
+        shortMessage: 'The poster can no longer cover this stake.',
+      });
+      await this.wallet.holdStake(tx, {
+        challengeId,
+        matchId,
+        userId: acceptorId,
+        currency: c.currency,
+        amountMinor: c.stakeAmountMinor,
+      });
 
       const { userAId, userBId } = canonicalPair(c.posterId, acceptorId);
       await tx
@@ -894,5 +985,24 @@ export class ChallengesService {
       ratingGap: ratingGapBetween(input.posterRating, input.opponentRating),
       repeatPairCount: counter?.count ?? 0,
     };
+  }
+}
+
+/** ADR 0003 §4: refuse staked play at a 400+ gap; ask for a confirmation from 200. */
+function assertStakedGap(gap: number, stakeMinor: number, confirmed: boolean): void {
+  const decision = stakedGapDecision(gap, stakeMinor);
+  if (decision === 'blocked') {
+    throw new ForbiddenException({
+      code: 'rating_gap_blocked',
+      message: `The rating gap is ${gap}. Staked challenges are not allowed across a gap of 400 or more; play this one free.`,
+      ratingGap: gap,
+    });
+  }
+  if (decision === 'confirm' && !confirmed) {
+    throw new ConflictException({
+      code: 'rating_gap_confirm',
+      message: `The rating gap is ${gap}. Confirm that you want to stake against this player.`,
+      ratingGap: gap,
+    });
   }
 }

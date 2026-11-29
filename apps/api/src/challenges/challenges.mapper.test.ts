@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { toChallengeCard, type ChallengeCardRow } from './challenges.mapper';
+import { stakeDisplay, toChallengeCard, type ChallengeCardRow } from './challenges.mapper';
 
 const NOW = new Date('2026-11-13T12:00:00.000Z');
 
@@ -79,5 +79,19 @@ describe('toChallengeCard', () => {
     expect(toChallengeCard(row({ username: null }), 'viewer-1', NOW).poster.username).toBe(
       'chioma_konami',
     );
+  });
+
+  it('Sprint 21: shows the viewer gap and formats staked amounts in naira', () => {
+    const staked = toChallengeCard(
+      row({ stakeAmountMinor: 150_000, rating: 1300 }),
+      'viewer-1',
+      NOW,
+      undefined,
+      1050,
+    );
+    expect(staked.ratingGap).toBe(250);
+    expect(staked.stake.display).toBe('₦1,500');
+    expect(stakeDisplay(150_050, 'NGN')).toBe('₦1,500.50');
+    expect(stakeDisplay(1_000, 'XAB')).toBe('10 XAB');
   });
 });

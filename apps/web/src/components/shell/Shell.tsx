@@ -10,6 +10,7 @@ import { AppFooter, AppTopBar } from './AppTopBar';
 import { AuthGate } from './AuthGate';
 import { Sidebar } from './Sidebar';
 import { AppFrame } from './AppFrame';
+import { StakeConfirmProvider } from '@/components/challenge/stake-confirm';
 
 /**
  * Public layout: landing, legal, status (route group `(marketing)`) and onboarding
@@ -41,46 +42,48 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <GameProvider>
       <AuthGate />
-      <AppFrame>
-        {/* usePathname() in the navs needs Suspense under Cache Components. */}
-        <Suspense
-          fallback={
-            <aside className="fixed inset-y-0 left-0 hidden w-[var(--sidebar-w)] border-r border-line bg-bg-subtle lg:block" />
-          }
-        >
-          <Sidebar />
-        </Suspense>
-
-        <div className="flex min-h-screen min-w-0 flex-col transition-[padding] duration-[var(--motion-default)] ease-standard lg:pl-[var(--sidebar-w)]">
-          {FEATURE_FLAGS.playCredits && (
-            <Banner variant="system" className="mx-auto max-w-[480px] animate-in">
-              Play credits, not cash. No deposit or withdrawal actions available in Stage 1.
-            </Banner>
-          )}
+      <StakeConfirmProvider>
+        <AppFrame>
+          {/* usePathname() in the navs needs Suspense under Cache Components. */}
           <Suspense
-            fallback={<header className="sticky top-0 z-nav h-14 border-b border-line bg-bg" />}
+            fallback={
+              <aside className="fixed inset-y-0 left-0 hidden w-[var(--sidebar-w)] border-r border-line bg-bg-subtle lg:block" />
+            }
           >
-            <AppTopBar />
-          </Suspense>
-          <Suspense fallback={null}>
-            <NeedsActionBanner />
+            <Sidebar />
           </Suspense>
 
-          <main className="w-full min-w-0 max-w-[1400px] flex-1 px-4 pt-5 lg:px-5 lg:pt-6">
-            {children}
-          </main>
+          <div className="flex min-h-screen min-w-0 flex-col transition-[padding] duration-[var(--motion-default)] ease-standard lg:pl-[var(--sidebar-w)]">
+            {FEATURE_FLAGS.playCredits && (
+              <Banner variant="system" className="mx-auto max-w-[480px] animate-in">
+                Play credits, not cash. No deposit or withdrawal actions available in Stage 1.
+              </Banner>
+            )}
+            <Suspense
+              fallback={<header className="sticky top-0 z-nav h-14 border-b border-line bg-bg" />}
+            >
+              <AppTopBar />
+            </Suspense>
+            <Suspense fallback={null}>
+              <NeedsActionBanner />
+            </Suspense>
 
-          <AppFooter />
-        </div>
+            <main className="w-full min-w-0 max-w-[1400px] flex-1 px-4 pt-5 lg:px-5 lg:pt-6">
+              {children}
+            </main>
 
-        <Suspense
-          fallback={
-            <nav className="fixed bottom-0 left-0 right-0 z-40 h-[56px] border-t border-line bg-bg-subtle lg:hidden" />
-          }
-        >
-          <BottomNav />
-        </Suspense>
-      </AppFrame>
+            <AppFooter />
+          </div>
+
+          <Suspense
+            fallback={
+              <nav className="fixed bottom-0 left-0 right-0 z-40 h-[56px] border-t border-line bg-bg-subtle lg:hidden" />
+            }
+          >
+            <BottomNav />
+          </Suspense>
+        </AppFrame>
+      </StakeConfirmProvider>
     </GameProvider>
   );
 }

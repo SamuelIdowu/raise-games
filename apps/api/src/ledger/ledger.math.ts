@@ -7,10 +7,41 @@ import { createHash } from 'node:crypto';
  * Money is integer minor units with an ISO 4217 code; there are no floats anywhere.
  */
 
-export type AccountType = 'user_available' | 'user_held' | 'platform_fee' | 'provider_clearing';
+/**
+ * Account types. Stage 2 (Sprint 18) adds two per-user buckets:
+ * - `user_pending`: winnings waiting out the dispute window (not withdrawable yet);
+ * - `user_withdrawing`: money a player asked to withdraw, until the provider pays it.
+ */
+export type AccountType =
+  | 'user_available'
+  | 'user_held'
+  | 'user_pending'
+  | 'user_withdrawing'
+  | 'platform_fee'
+  | 'provider_clearing';
+
+export const USER_ACCOUNT_TYPES = [
+  'user_available',
+  'user_held',
+  'user_pending',
+  'user_withdrawing',
+] as const satisfies readonly AccountType[];
+
+export function isUserAccount(type: AccountType): boolean {
+  return (USER_ACCOUNT_TYPES as readonly AccountType[]).includes(type);
+}
 
 export type TransactionKind =
-  'hold' | 'release' | 'refund' | 'deposit' | 'withdrawal' | 'reversal' | 'adjustment';
+  | 'hold'
+  | 'release'
+  | 'refund'
+  | 'payout'
+  | 'deposit'
+  | 'withdrawal'
+  | 'withdrawal_request'
+  | 'withdrawal_return'
+  | 'reversal'
+  | 'adjustment';
 
 /** A logical account; the service resolves it to a row (creating it on first use). */
 export interface AccountKey {
@@ -42,6 +73,10 @@ export function accountRef(key: AccountKey): string {
       return `user:${key.owner}:available`;
     case 'user_held':
       return `user:${key.owner}:held`;
+    case 'user_pending':
+      return `user:${key.owner}:pending`;
+    case 'user_withdrawing':
+      return `user:${key.owner}:withdrawing`;
     case 'platform_fee':
       return 'platform:fees';
     case 'provider_clearing':
@@ -67,10 +102,7 @@ export function normalisePosting(req: PostingRequest): Leg[] {
     if (!Number.isSafeInteger(leg.amountMinor)) {
       throw new LedgerRuleError('amounts must be integer minor units');
     }
-    if (
-      (leg.account.type === 'user_available' || leg.account.type === 'user_held') &&
-      !leg.account.owner
-    ) {
+    if (isUserAccount(leg.account.type) && !leg.account.owner) {
       throw new LedgerRuleError('user accounts need an owner');
     }
     const ref = accountRef(leg.account);
@@ -143,6 +175,10 @@ export function feeFor(potMinor: number, feeBps: number): number {
 /**
  * Release (TA Stage 2 flow): every held stake leaves the held accounts; the winner gets the
  * pot minus the platform fee. A draw refunds instead (no fee).
+ *
+ * Sprint 18 (owner decision 2026-11-28): winnings land in `user_pending`, not available.
+ * `payoutLegs` moves them to available once the dispute window closes, so an overturned
+ * result is undone from pending and never needs a clawback.
  */
 export function releaseLegs(holds: HeldStake[], winnerUserId: string, feeBps: number): Leg[] {
   if (!holds.some((h) => h.userId === winnerUserId)) {
@@ -155,8 +191,46 @@ export function releaseLegs(holds: HeldStake[], winnerUserId: string, feeBps: nu
       account: { type: 'user_held' as const, owner: h.userId },
       amountMinor: -h.amountMinor,
     })),
-    { account: { type: 'user_available', owner: winnerUserId }, amountMinor: pot - fee },
+    { account: { type: 'user_pending', owner: winnerUserId }, amountMinor: pot - fee },
     { account: { type: 'platform_fee' }, amountMinor: fee },
+  ];
+}
+
+/** The winner's share of a release: what `releaseLegs` credits to pending. */
+export function winningsOf(holds: HeldStake[], feeBps: number): number {
+  const pot = holds.reduce((s, h) => s + h.amountMinor, 0);
+  return pot - feeFor(pot, feeBps);
+}
+
+/** Payout: winnings leave pending for the available balance (dispute window closed). */
+export function payoutLegs(userId: string, amountMinor: number): Leg[] {
+  return [
+    { account: { type: 'user_pending', owner: userId }, amountMinor: -amountMinor },
+    { account: { type: 'user_available', owner: userId }, amountMinor },
+  ];
+}
+
+/** Withdrawal request: available → withdrawing, until the provider pays or fails. */
+export function withdrawalRequestLegs(userId: string, amountMinor: number): Leg[] {
+  return [
+    { account: { type: 'user_available', owner: userId }, amountMinor: -amountMinor },
+    { account: { type: 'user_withdrawing', owner: userId }, amountMinor },
+  ];
+}
+
+/** Withdrawal paid: the money leaves the platform through the provider's clearing account. */
+export function withdrawalPaidLegs(userId: string, provider: string, amountMinor: number): Leg[] {
+  return [
+    { account: { type: 'user_withdrawing', owner: userId }, amountMinor: -amountMinor },
+    { account: { type: 'provider_clearing', owner: provider }, amountMinor },
+  ];
+}
+
+/** Withdrawal given up (rejected after request, or failed for good): back to available. */
+export function withdrawalReturnLegs(userId: string, amountMinor: number): Leg[] {
+  return [
+    { account: { type: 'user_withdrawing', owner: userId }, amountMinor: -amountMinor },
+    { account: { type: 'user_available', owner: userId }, amountMinor },
   ];
 }
 

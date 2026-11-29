@@ -10,6 +10,7 @@ import { ResultActions, needsActionCopy } from '@/components/match/result-action
 import { isParticipantView } from '@raise/api-client';
 import { RoomCodePanel } from '@/components/match/room-code-panel';
 import { DisputePanel } from '@/components/match/dispute-panel';
+import { MoneyPanel } from '@/components/match/money-panel';
 import { statusDisplay } from '@/lib/match-status';
 import { useMatchRoom } from '@/lib/use-match-room';
 
@@ -114,6 +115,8 @@ function MatchRoom({ id }: { id: string }) {
           ) : opponent ? (
             <OpponentCard player={opponent} />
           ) : null}
+
+          <MoneyPanel view={view} />
 
           <RoomCodePanel view={view} onSaved={() => void refreshView()} />
 

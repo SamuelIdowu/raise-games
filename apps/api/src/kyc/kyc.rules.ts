@@ -25,12 +25,15 @@ const RANK: Record<IdentityTier, number> = {
  *   re-check does not demote a tier3 player).
  * - Rejected records the rejection but keeps the current tier: a failed upgrade is not a
  *   sanction. Moderators handle fraud separately (Sprint 12).
- * - An age answer is recorded when the provider gives one; a rejection on age is final.
+ * - An age answer is recorded when the provider gives one; a rejection on age is final and
+ *   counts as a rejected check (no tier rise).
  */
 export function nextIdentityState(current: IdentityState, result: KycResult): IdentityState {
   const ageStatus: AgeStatus =
     result.ageVerified === null ? current.ageStatus : result.ageVerified ? 'verified' : 'rejected';
-  if (result.outcome === 'rejected') {
+  // Sprint 20: a player below the minimum age is never raised to a money tier, even when
+  // the identity itself checks out.
+  if (result.outcome === 'rejected' || result.ageVerified === false) {
     return { tier: current.tier, kycStatus: 'rejected', ageStatus };
   }
   const checked: IdentityTier = result.level === 'tier3' ? 'tier3_kyc_plus' : 'tier2_kyc';

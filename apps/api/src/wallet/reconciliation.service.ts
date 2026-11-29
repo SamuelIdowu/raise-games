@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { db } from '../db/client';
+import { ProviderRegistry } from './provider.registry';
 
 /** Grace period before an unfinished money step counts as stuck. */
 export const RECONCILE_GRACE = '1 hour';
@@ -9,7 +10,16 @@ export type ReconciliationIssue =
   | { kind: 'webhook_unposted'; provider: string; eventId: string }
   | { kind: 'webhook_stuck'; provider: string; eventId: string; outcome: string | null }
   | { kind: 'hold_unsettled'; holdId: string; matchId: string; matchStatus: string }
-  | { kind: 'hold_missing_transaction'; holdId: string; status: string };
+  | { kind: 'hold_missing_transaction'; holdId: string; status: string }
+  /** Sprint 22: our clearing account and the provider's own balance disagree. */
+  | {
+      kind: 'provider_balance_mismatch';
+      provider: string;
+      currency: string;
+      ledgerMinor: number;
+      providerMinor: number;
+    }
+  | { kind: 'provider_unreachable'; provider: string; currency: string; error: string };
 
 export interface ReconciliationReport {
   ok: boolean;
@@ -29,12 +39,15 @@ export interface ReconciliationReport {
  * - no stake is still held after its match ended (a missed release or refund);
  * - every non-zero hold and settlement points at the ledger transaction that moved it.
  *
- * Stage 2 adds a comparison against the provider's own statement here. Read-only; issues
+ * Sprint 22: and that each provider's own wallet balance equals what our clearing account
+ * says it holds (the clearing account mirrors money outside the platform). Read-only; issues
  * are logged as `ledger.reconciliation` and counted by the ops `ledger_imbalance` alert.
  */
 @Injectable()
 export class ReconciliationService {
   private readonly logger = new Logger(ReconciliationService.name);
+
+  constructor(private readonly providers: ProviderRegistry) {}
 
   async reconcile(): Promise<ReconciliationReport> {
     const issues: ReconciliationIssue[] = [];
@@ -93,10 +106,49 @@ export class ReconciliationService {
       issues.push({ kind: 'hold_missing_transaction', holdId: r.id, status: r.status });
     }
 
+    issues.push(...(await this.providerBalances()));
+
     const report = { ok: issues.length === 0, checkedAt: new Date().toISOString(), issues };
     if (!report.ok) {
       this.logger.error({ event: 'ledger.reconciliation', issues }, 'ledger reconciliation failed');
     }
     return report;
+  }
+
+  /**
+   * Sprint 22: for each registered provider and currency it has moved money in, the
+   * provider's balance must equal minus our clearing balance (clearing goes negative as
+   * money comes in). Provider fees that are not yet booked show up here as a difference.
+   */
+  async providerBalances(): Promise<ReconciliationIssue[]> {
+    const issues: ReconciliationIssue[] = [];
+    for (const provider of this.providers.all()) {
+      const rows = await db.execute<{ currency: string; balance: string }>(sql`
+        SELECT currency, balance_minor::text AS balance FROM ledger_accounts
+        WHERE account_type = 'provider_clearing' AND account_ref = ${`provider:${provider.name}:clearing`}`);
+      for (const r of rows.rows) {
+        const ledgerMinor = -Number(r.balance);
+        try {
+          const providerMinor = await provider.walletBalance(r.currency);
+          if (providerMinor !== ledgerMinor) {
+            issues.push({
+              kind: 'provider_balance_mismatch',
+              provider: provider.name,
+              currency: r.currency,
+              ledgerMinor,
+              providerMinor,
+            });
+          }
+        } catch (error) {
+          issues.push({
+            kind: 'provider_unreachable',
+            provider: provider.name,
+            currency: r.currency,
+            error: (error as Error).message,
+          });
+        }
+      }
+    }
+    return issues;
   }
 }

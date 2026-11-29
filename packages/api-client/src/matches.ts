@@ -91,6 +91,8 @@ export interface MatchView {
   canSetRoomCode: boolean;
   chat: { locked: boolean; locksAt: string | null };
   viewerRole: 'participant' | 'staff';
+  /** Sprint 21: money on a staked match (null when free). */
+  money: MatchMoney | null;
   agreedStartAt: string;
   resultDeadline: string;
   noShowAvailableAt: string;
@@ -162,3 +164,18 @@ export const matchesApi = {
       body: JSON.stringify({ idempotencyKey }),
     }),
 };
+
+export interface MatchMoney {
+  currency: string;
+  stakeMinor: number;
+  potMinor: number;
+  feeBps: number;
+  feeMinor: number;
+  winningsMinor: number;
+  viewerStake: 'held' | 'released' | 'refunded' | null;
+  payout: {
+    status: 'pending' | 'paid' | 'cancelled';
+    amountMinor: number;
+    releaseAfter: string;
+  } | null;
+}

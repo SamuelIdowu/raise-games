@@ -2,7 +2,10 @@
 
 import { useId, useMemo, useState } from 'react';
 import { challengesApi, type Game } from '@raise/api-client';
-import { Banner, Button, Icon, Select, Sheet, useToast } from '@/components/ui';
+import Link from 'next/link';
+import { Banner, Button, Icon, Input, Select, Sheet, useToast } from '@/components/ui';
+import { formatBps, formatMinor, parseMajorToMinor } from '@/lib/money';
+import { STAKING_CLOSED_COPY, bandFor, stakeTerms, useStaking } from '@/lib/staking';
 import { formatTimeWindow } from '@/lib/time';
 import { PlayerPicker, type PickedPlayer } from './player-picker';
 import { useNow } from '@/lib/use-now';
@@ -60,8 +63,9 @@ export function toStart(date: string, time: string): Date | null {
 
 /**
  * Create challenge sheet (Design §8, UX Flow 2): game and format pre-selected from the
- * board's game switcher, rules, time window, the stake slot locked to Free with the
- * reason, then a summary step whose button names the action ("Post challenge"). Who can
+ * board's game switcher, rules, time window, the stake (Sprint 21: free unless staking is
+ * open for this player; amounts and fees are stated before posting, ADR 0003 §4), then a
+ * summary step whose button names the action ("Post challenge"). Who can
  * accept: anyone on the board, one chosen player, or a group of 2-10 (first to accept). One
  * idempotency key per opened sheet, so a retry after a dropped response never posts twice.
  */
@@ -103,6 +107,26 @@ export function CreateChallengeSheet({
     target ? [{ userId: target.userId, username: target.username }] : [],
   );
 
+  // Sprint 21: stake (free unless staking is open for this player).
+  const { info: staking } = useStaking();
+  const [stakeText, setStakeText] = useState('');
+  const stakeMinor = stakeText.trim() === '' ? 0 : parseMajorToMinor(stakeText);
+  const canStake = Boolean(staking?.enabled);
+  const feeBps = staking?.feeBps ?? 0;
+  const terms = stakeTerms(stakeMinor ?? 0, feeBps);
+  const band = staking && stakeMinor ? bandFor(stakeMinor, staking.stakeBands) : null;
+  const stakeError =
+    !canStake || stakeMinor === 0
+      ? null
+      : stakeMinor === null
+        ? 'Enter an amount like 1500 or 1500.50'
+        : stakeMinor > staking!.capMinor
+          ? `Your limit is ${formatMinor(staking!.capMinor)} per challenge`
+          : stakeMinor > staking!.availableMinor
+            ? `You have ${formatMinor(staking!.availableMinor)} available`
+            : null;
+  const staked = canStake && Boolean(stakeMinor) && !stakeError;
+
   const now = useNow(15_000);
   const startsAt = toStart(date, time);
   const endsAt = startsAt ? new Date(startsAt.getTime() + duration * 60_000) : null;
@@ -119,7 +143,9 @@ export function CreateChallengeSheet({
       : audience === 'group' && picked.length < 2
         ? 'Pick at least 2 players for a group'
         : null;
-  const canReview = Boolean(game && format && !startError && !rulesTooLong && !audienceError);
+  const canReview = Boolean(
+    game && format && !startError && !rulesTooLong && !audienceError && !stakeError,
+  );
   const direct = audience === 'direct' ? picked[0] : undefined;
   const names = picked.map((p) => p.username);
 
@@ -137,6 +163,7 @@ export function CreateChallengeSheet({
         targetPlayerId: direct?.userId,
         targetPlayerIds: audience === 'group' ? picked.map((p) => p.userId) : undefined,
         idempotencyKey,
+        ...(staked ? { stakeAmountMinor: stakeMinor!, currency: staking!.currency } : {}),
       });
       toast({
         title: direct
@@ -144,7 +171,9 @@ export function CreateChallengeSheet({
           : audience === 'group'
             ? `Challenge sent to ${picked.length} players`
             : 'Challenge posted',
-        description: 'It stays open for 48 hours.',
+        description: staked
+          ? `Your stake of ${formatMinor(stakeMinor!)} is held until the match is settled.`
+          : 'It stays open for 48 hours.',
         variant: 'status',
       });
       onCreated(id);
@@ -181,6 +210,7 @@ export function CreateChallengeSheet({
                 !canReview
                   ? (audienceError ??
                     startError ??
+                    stakeError ??
                     (rulesTooLong ? 'Rules are too long' : undefined))
                   : undefined
               }
@@ -341,15 +371,57 @@ export function CreateChallengeSheet({
             </p>
           </div>
 
-          <div className="rounded-card border border-line bg-raised p-3">
-            <div className="flex items-center justify-between">
-              <span className="text-body-sm text-fg">Stake</span>
-              <span className="font-display text-h3 font-black uppercase text-accent">Free</span>
+          {canStake && staking ? (
+            <div className="space-y-2 rounded-card border border-line bg-raised p-3">
+              <Input
+                label="Stake (each player)"
+                inputMode="decimal"
+                placeholder="0 for a free challenge"
+                value={stakeText}
+                onChange={(e) => setStakeText(e.target.value)}
+                error={stakeError ?? undefined}
+                helper={`Up to ${formatMinor(staking.capMinor)}. Available: ${formatMinor(staking.availableMinor)}.`}
+              />
+              {staked ? (
+                <p className="text-body-sm text-fg">
+                  You are staking {formatMinor(stakeMinor!)}. Platform fee{' '}
+                  {formatMinor(terms.feeMinor)} ({formatBps(feeBps)} of the pot). If you win, you
+                  receive {formatMinor(terms.winningsMinor)}.
+                  {band ? <span className="text-fg-muted"> Band: {band.label}.</span> : null}
+                </p>
+              ) : (
+                <p className="text-caption text-fg-muted">
+                  Leave it empty for a free challenge. Ratings and reputation count either way.
+                </p>
+              )}
+              {staked && staking.payoutHoldHours > 0 ? (
+                <p className="text-caption text-fg-muted">
+                  Winnings can be withdrawn {staking.payoutHoldHours} hours after the result, once
+                  the dispute window has closed.
+                </p>
+              ) : null}
             </div>
-            <p className="mt-1 text-caption text-fg-muted">
-              All matches are free during the founding season. Ratings and reputation still count.
-            </p>
-          </div>
+          ) : (
+            <div className="rounded-card border border-line bg-raised p-3">
+              <div className="flex items-center justify-between">
+                <span className="text-body-sm text-fg">Stake</span>
+                <span className="font-display text-h3 font-black uppercase text-accent">Free</span>
+              </div>
+              <p className="mt-1 text-caption text-fg-muted">
+                {staking?.reason
+                  ? STAKING_CLOSED_COPY[staking.reason]
+                  : 'All matches are free during the founding season. Ratings and reputation still count.'}
+              </p>
+              {staking?.reason === 'verify_identity' ? (
+                <Link
+                  href="/settings/identity"
+                  className="mt-1 inline-block text-caption text-accent hover:underline"
+                >
+                  Verify your identity
+                </Link>
+              ) : null}
+            </div>
+          )}
         </div>
       ) : (
         <dl className="space-y-3 text-body-sm">
@@ -370,11 +442,20 @@ export function CreateChallengeSheet({
               value={formatTimeWindow(startsAt.toISOString(), endsAt.toISOString())}
             />
           ) : null}
-          <Row label="Stake" value="Free" />
+          <Row label="Stake" value={staked ? `${formatMinor(stakeMinor!)} each` : 'Free'} />
+          {staked ? (
+            <>
+              <Row label="Platform fee" value={formatMinor(terms.feeMinor)} />
+              <Row label="If you win" value={`You receive ${formatMinor(terms.winningsMinor)}`} />
+            </>
+          ) : null}
           <Row label="Rules" value={rules.trim() || 'Standard format rules'} />
           <p className="pt-2 text-caption text-fg-muted">
             The challenge stays open for 48 hours. You can cancel it until someone accepts;
             cancelling after that costs reputation.
+            {staked
+              ? ' Your stake is held now and comes back if nobody accepts or you cancel first.'
+              : ''}
           </p>
         </dl>
       )}

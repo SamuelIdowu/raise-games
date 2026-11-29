@@ -4,6 +4,7 @@
  * checks is part of the rule, so a stake is refused for the most specific reason:
  *
  *   1. self-exclusion            → no stakes at all
+ *   1b. the player's own stake limits (Sprint 20; daily, weekly, monthly totals)
  *   2. currency allowed for the player's jurisdiction
  *   3. tier cap and restriction caps (lowest wins; no tier rule = no stakes, fail closed)
  *   4. real money enabled for the stage + jurisdiction (off for all of Stage 1)
@@ -29,6 +30,12 @@ export interface StakeContext {
   rules: StakeRule[];
   currencyAllowed: boolean;
   realMoneyEnabled: boolean;
+  /** Sprint 20: the player's own limits and what they have staked in each window. */
+  spendLimits?: Array<{
+    period: 'daily' | 'weekly' | 'monthly';
+    limitMinor: number;
+    usedMinor: number;
+  }>;
 }
 
 export type StakeDecision =
@@ -36,7 +43,12 @@ export type StakeDecision =
   | {
       ok: false;
       code:
-        'self_excluded' | 'currency_not_allowed' | 'above_cap' | 'real_money_disabled' | 'invalid';
+        | 'self_excluded'
+        | 'rg_limit'
+        | 'currency_not_allowed'
+        | 'above_cap'
+        | 'real_money_disabled'
+        | 'invalid';
       message: string;
       capMinor?: number;
     };
@@ -60,6 +72,16 @@ export function decideStake(ctx: StakeContext): StakeDecision {
   }
   if (ctx.restrictions.includes('self_excluded') && ctx.stakeMinor > 0) {
     return { ok: false, code: 'self_excluded', message: 'You have excluded yourself from stakes' };
+  }
+  if (ctx.stakeMinor > 0) {
+    const passed = (ctx.spendLimits ?? []).find((l) => l.usedMinor + ctx.stakeMinor > l.limitMinor);
+    if (passed) {
+      return {
+        ok: false,
+        code: 'rg_limit',
+        message: `That would pass the ${passed.period} stake limit you set.`,
+      };
+    }
   }
   if (!ctx.currencyAllowed) {
     return {
