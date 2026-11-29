@@ -12,6 +12,7 @@ const ITEMS = [
   { href: '/admin/reports', label: 'Reports' },
   { href: '/admin/signals', label: 'Fraud signals' },
   { href: '/admin/users', label: 'Players' },
+  { href: '/admin/tournaments', label: 'Tournaments' },
   { href: '/admin/withdrawals', label: 'Withdrawals' },
   { href: '/admin/money', label: 'Money settings' },
   { href: '/admin/metrics', label: 'Beta metrics' },

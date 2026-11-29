@@ -183,6 +183,20 @@
       "when": 1795881171759,
       "tag": "0025_stage2_kyc_rg",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795985238576,
+      "tag": "0026_stage3_tournaments",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795986149567,
+      "tag": "0027_stage3_tournament_prizes",
+      "breakpoints": true
     }
   ]
 }

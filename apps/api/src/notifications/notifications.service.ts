@@ -59,7 +59,22 @@ export const NOTIFICATION_EVENT_TYPES = new Set([
   'wallet.winnings_available',
   'withdrawal.updated',
   'kyc.result',
+  // Stage 3: tournaments.
+  'tournament.match_ready',
+  'tournament.check_in_open',
+  'tournament.eliminated',
+  'tournament.completed',
+  'tournament.prize_won',
+  'tournament.cancelled',
+  'tournament.approved',
+  'tournament.rejected',
+  'organizer.reviewed',
 ]);
+
+/** String ids from an event payload array. */
+function strings(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+}
 
 /**
  * A new consumer replays the relay's 7-day lookback. Notifications about week-old events
@@ -317,6 +332,122 @@ export class NotificationsService implements OnModuleInit {
             type: 'withdrawal_update',
             sourceKey: key,
             params: { status, withdrawalId: str('withdrawalId') },
+          },
+        ];
+      }
+      // Stage 3: tournaments.
+      case 'tournament.match_ready': {
+        const players = strings(p.participants);
+        if (players.length !== 2) return [];
+        const names = await Promise.all(players.map((u) => this.nameOf(u)));
+        return players.map((userId, i) => ({
+          userId,
+          type: 'tournament_match_ready' as const,
+          sourceKey: key,
+          params: {
+            title: str('title'),
+            opponent: names[1 - i]!,
+            matchId: str('matchId'),
+            resultDeadline: str('resultDeadline'),
+          },
+        }));
+      }
+      case 'tournament.check_in_open':
+        return strings(p.participants).map((userId) => ({
+          userId,
+          type: 'tournament_check_in' as const,
+          sourceKey: key,
+          params: {
+            title: str('title'),
+            tournamentId: str('tournamentId'),
+            startsAt: str('startsAt'),
+          },
+        }));
+      case 'tournament.eliminated': {
+        const userId = str('userId');
+        if (!userId) return [];
+        return [
+          {
+            userId,
+            type: 'tournament_eliminated',
+            sourceKey: key,
+            params: { title: str('title'), tournamentId: str('tournamentId') },
+          },
+        ];
+      }
+      case 'tournament.completed': {
+        const tournamentId = str('tournamentId');
+        if (!tournamentId) return [];
+        const places = await db
+          .select({
+            userId: schema.tournamentEntries.userId,
+            place: schema.tournamentEntries.finalPlace,
+          })
+          .from(schema.tournamentEntries)
+          .where(eq(schema.tournamentEntries.tournamentId, tournamentId));
+        const placeOf = new Map(places.map((r) => [r.userId, r.place]));
+        return strings(p.participants).map((userId) => ({
+          userId,
+          type: 'tournament_completed' as const,
+          sourceKey: key,
+          params: { title: str('title'), tournamentId, place: placeOf.get(userId) ?? null },
+        }));
+      }
+      case 'tournament.prize_won': {
+        const userId = str('userId');
+        if (!userId) return [];
+        return [
+          {
+            userId,
+            type: 'tournament_prize_won',
+            sourceKey: key,
+            params: {
+              title: str('title'),
+              amountMinor: typeof p.amountMinor === 'number' ? p.amountMinor : null,
+              currency: str('currency'),
+            },
+          },
+        ];
+      }
+      case 'tournament.cancelled':
+        return strings(p.participants).map((userId) => ({
+          userId,
+          type: 'tournament_cancelled' as const,
+          sourceKey: key,
+          params: {
+            title: str('title'),
+            tournamentId: str('tournamentId'),
+            reason: str('reason'),
+            refunded: p.refunded === true ? 1 : 0,
+          },
+        }));
+      case 'tournament.approved':
+      case 'tournament.rejected': {
+        const userId = str('organizerId');
+        if (!userId) return [];
+        return [
+          {
+            userId,
+            type: 'tournament_reviewed',
+            sourceKey: key,
+            params: {
+              title: str('title'),
+              tournamentId: str('tournamentId'),
+              approved: event.type === 'tournament.approved' ? 1 : 0,
+              note: str('note'),
+            },
+          },
+        ];
+      }
+      case 'organizer.reviewed': {
+        const userId = str('userId');
+        if (!userId) return [];
+        return [
+          {
+            userId,
+            type: 'organizer_reviewed',
+            sourceKey: key,
+            params: { status: str('status'), note: str('note') },
           },
         ];
       }
