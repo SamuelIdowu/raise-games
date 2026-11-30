@@ -10,4 +10,4 @@ crons = ["*/10 * * * *"]
 
 [vars]
 # Replace with the real URLs after creating the services (comma-separated).
-TARGETS = "https://REPLACE-koyeb-app.koyeb.app/health,https://raise-web-staging.onrender.com/"
+TARGETS = "https://raise-api-staging.onrender.com/health,https://raise-web-staging.onrender.com/"
