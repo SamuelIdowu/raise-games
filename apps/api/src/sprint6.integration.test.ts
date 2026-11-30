@@ -12,7 +12,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Test, TestingModule } from '@nestjs/testing';
 import { v7 as uuidv7 } from 'uuid';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { execSync } from 'node:child_process';
 import {
   CHALLENGE_STATES,
@@ -81,7 +81,10 @@ describe('Sprint 6 - challenge lifecycle & match state machine', () => {
     const rows = await db
       .select({ type: schema.outboxEvents.type })
       .from(schema.outboxEvents)
-      .where(eq(schema.outboxEvents.subjectId, subjectId));
+      .where(eq(schema.outboxEvents.subjectId, subjectId))
+      // Ids are UUIDv7 (time-ordered); without an ORDER BY, Postgres may return the
+      // events in any order and the sequence assertions flake.
+      .orderBy(asc(schema.outboxEvents.id));
     return rows.map((r) => r.type);
   }
 
