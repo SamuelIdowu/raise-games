@@ -34,7 +34,11 @@ function clerkOrigin(key: string | undefined): string {
 }
 const CLERK = clerkOrigin(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
 // Clerk's own scripts and API, and the avatars its widget shows (email and Google sign-in).
-const CLERK_SRC = CLERK ? ` ${CLERK}` : '';
+// Clerk Protect (abuse and fraud checks) loads from *.protect.clerk.com and talks to it on
+// non-443 ports; without it Clerk refuses new sign-ups ("action_blocked"). See Clerk's CSP guide.
+const CLERK_PROTECT = 'https://*.protect.clerk.com';
+const CLERK_SRC = CLERK ? ` ${CLERK} ${CLERK_PROTECT}` : '';
+const CLERK_CONNECT = CLERK ? ` ${CLERK} ${CLERK_PROTECT}:*` : '';
 const CLERK_IMG = CLERK ? ' https://img.clerk.com' : '';
 
 /**
@@ -49,7 +53,7 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' blob: data: ${STORAGE}${CLERK_IMG}`,
   "font-src 'self'",
-  `connect-src 'self' ${API} ${API_WS} ${STORAGE} ${POSTHOG}${CLERK_SRC}${isDev ? ' ws://localhost:*' : ''}`,
+  `connect-src 'self' ${API} ${API_WS} ${STORAGE} ${POSTHOG}${CLERK_CONNECT}${isDev ? ' ws://localhost:*' : ''}`,
   `frame-src ${TURNSTILE}${CLERK_SRC}`,
   // Clerk runs its session refresh in a blob: worker; without Clerk, default-src applies.
   ...(CLERK ? ["worker-src 'self' blob:"] : []),
