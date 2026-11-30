@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { FlagsService } from './flags.service';
+import { FlagsService, currentStage } from './flags.service';
 import { MockProviderAdapter } from './mock-provider.adapter';
 import type { WalletProviderPort } from './wallet-provider.port';
 
@@ -25,6 +25,9 @@ export class ProviderRegistry {
 
   async resolve(jurisdiction: string | null): Promise<WalletProviderPort> {
     if (this.live.size === 0) return this.mock;
+    // Sprint 23: never a live provider while the deployment runs as Stage 1, whatever the
+    // flags say (a configured Monnify key on a Stage 1 box must not move real money).
+    if (currentStage() === '1') return this.mock;
     if (!(await this.flags.isEnabled('live_wallet_provider', { jurisdiction }))) return this.mock;
     return [...this.live.values()][0]!;
   }

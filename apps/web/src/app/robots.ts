@@ -20,6 +20,7 @@ const PRIVATE_PREFIXES = [
   '/messages',
   '/inbox',
   '/settings',
+  '/tournaments',
   '/wallet',
   '/feedback',
   '/design',

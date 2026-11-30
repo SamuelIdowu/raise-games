@@ -8,6 +8,7 @@ import {
   holdLegs,
   normalisePosting,
   payoutLegs,
+  providerFeeLegs,
   refundLegs,
   releaseLegs,
   requestHash,
@@ -137,6 +138,18 @@ describe('ledger rules', () => {
     // Nothing can be withdrawn or paid out twice.
     expect(applyPosting(balances, withdrawalPaidLegs('a', 'mock', 1)).ok).toBe(false);
     expect(applyPosting(balances, payoutLegs('a', 1)).ok).toBe(false);
+  });
+
+  it('a provider fee is a platform cost that moves the clearing account (Sprint 23)', () => {
+    // ₦1,000 deposited: the provider holds it; then it keeps a ₦35 transfer fee.
+    const balances = new Map<string, number>([
+      ['provider:monnify:clearing', -100_000],
+      ['user:a:available', 100_000],
+    ]);
+    expect(applyPosting(balances, providerFeeLegs('monnify', 3_500))).toEqual({ ok: true });
+    expect(balances.get('platform:provider_fees')).toBe(-3_500);
+    expect(balances.get('provider:monnify:clearing')).toBe(-96_500); // provider holds 96,500
+    expect([...balances.values()].reduce((a, b) => a + b, 0)).toBe(0);
   });
 
   it('a reversal undoes a posting exactly', () => {

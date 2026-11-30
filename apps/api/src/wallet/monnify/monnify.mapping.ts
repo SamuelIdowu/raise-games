@@ -90,6 +90,8 @@ const amount = z.union([z.number().nonnegative(), z.string().regex(/^\d+(\.\d{1,
 const collection = z.object({
   transactionReference: z.string().min(1).max(200),
   amountPaid: amount,
+  /** Assumed: what Monnify settles after its fee (the fee is amountPaid − settlementAmount). */
+  settlementAmount: amount.optional(),
   currency: z
     .string()
     .regex(/^[A-Z]{3}$/)
@@ -99,6 +101,7 @@ const collection = z.object({
 
 const disbursement = z.object({
   reference: z.string().min(1).max(200),
+  fee: amount.optional(),
   transactionReference: z.string().max(200).optional(),
   status: z.string().optional(),
   transactionDescription: z.string().max(500).optional(),
@@ -126,14 +129,18 @@ export function parseMonnifyEvent(body: unknown, rawBody: string): ParsedMonnify
       if (d.product.type !== 'RESERVED_ACCOUNT') {
         return { eventId, eventType: e.eventType, event: { kind: 'ignored' } };
       }
+      const gross = nairaToMinor(d.amountPaid);
+      const settled = d.settlementAmount === undefined ? null : nairaToMinor(d.settlementAmount);
+      const fee = settled !== null && settled < gross ? gross - settled : 0;
       return {
         eventId,
         eventType: e.eventType,
         event: {
           kind: 'deposit',
           currency: d.currency ?? 'NGN',
-          amountMinor: nairaToMinor(d.amountPaid),
+          amountMinor: gross,
           channelReference: d.product.reference,
+          ...(fee > 0 ? { feeMinor: fee } : {}),
         },
       };
     }
@@ -153,6 +160,9 @@ export function parseMonnifyEvent(body: unknown, rawBody: string): ParsedMonnify
               kind: 'withdrawal_paid',
               withdrawalId: d.reference,
               ...(d.transactionReference ? { providerReference: d.transactionReference } : {}),
+              ...(d.fee !== undefined && nairaToMinor(d.fee) > 0
+                ? { feeMinor: nairaToMinor(d.fee) }
+                : {}),
             }
           : e.eventType === 'FAILED_DISBURSEMENT'
             ? { kind: 'withdrawal_failed', withdrawalId: d.reference, reason }
@@ -178,13 +188,17 @@ export function mapTransferStatus(
   status: string | undefined,
   providerReference: string,
   reason?: string,
+  fee?: number | string,
 ): DisburseResult {
   const s = (status ?? '').toUpperCase();
-  if (s === 'SUCCESS' || s === 'COMPLETED') return { status: 'paid', providerReference };
+  const feeMinor = fee === undefined || fee === null ? undefined : nairaToMinor(fee);
+  const withFee = feeMinor && feeMinor > 0 ? { feeMinor } : {};
+  if (s === 'SUCCESS' || s === 'COMPLETED')
+    return { status: 'paid', providerReference, ...withFee };
   if (s === 'FAILED' || s === 'REVERSED' || s === 'EXPIRED') {
     return { status: 'failed', providerReference, reason: reason ?? `Transfer ${s.toLowerCase()}` };
   }
-  return { status: 'processing', providerReference };
+  return { status: 'processing', providerReference, ...withFee };
 }
 
 /** Monnify's response wrapper. */

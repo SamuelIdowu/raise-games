@@ -90,6 +90,10 @@ export class MockProviderAdapter extends LedgerBackedAdapter implements WalletPr
     return result;
   }
 
+  reparseCallback(payload: unknown): ProviderCallback {
+    return toCallback(mockEvent.parse(payload));
+  }
+
   // ---------------------------------------------------------------- Sprint 22
 
   async disbursementStatus(reference: string): Promise<DisburseResult | { status: 'unknown' }> {
@@ -124,9 +128,18 @@ const mockEvent = z.object({
 });
 
 const depositData = z
-  .object({ ...money, userId: z.uuid().optional(), channelReference: z.string().optional() })
+  .object({
+    ...money,
+    userId: z.uuid().optional(),
+    channelReference: z.string().optional(),
+    feeMinor: z.number().int().positive().optional(),
+  })
   .refine((d) => d.userId || d.channelReference, 'userId or channelReference');
-const paidData = z.object({ withdrawalId: z.uuid(), providerReference: z.string().optional() });
+const paidData = z.object({
+  withdrawalId: z.uuid(),
+  providerReference: z.string().optional(),
+  feeMinor: z.number().int().positive().optional(),
+});
 const failedData = z.object({ withdrawalId: z.uuid(), reason: z.string().min(1).max(500) });
 const reversedData = failedData;
 

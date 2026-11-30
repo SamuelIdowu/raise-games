@@ -3,15 +3,24 @@ import { and, desc, eq, gt, isNull } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { db, schema } from '../db/client';
 import type { Tx } from '../db/tx';
+import { FlagsService, currentStage } from '../wallet/flags.service';
 import { compareNames } from '../wallet/withdrawals.rules';
-import type { KycLevel, KycProviderPort, KycResult } from './kyc-provider.port';
+import { env } from '../config/env.instance';
+import { seal, secretBoxKey } from '../shared/secret-box';
+import type { KycLevel, KycProviderPort, KycResult, KycSubmission } from './kyc-provider.port';
+import { ageOn } from './monnify-kyc.mapping';
 import { nextIdentityState } from './kyc.rules';
 
 /** Same token the module binds the active adapter to (kept here to avoid an import cycle). */
 export const KYC_PROVIDER = Symbol('KYC_PROVIDER');
+/** Sprint 23: the live vendor (Monnify), or null when not configured. */
+export const KYC_LIVE_PROVIDER = Symbol('KYC_LIVE_PROVIDER');
 
 /** A started check is reused for this long instead of opening another one. */
 const SESSION_REUSE_MS = 24 * 3_600_000;
+
+/** Minimum age for money features (legal track; 18 unless legal says otherwise). */
+export const MIN_AGE = 18;
 
 const LEVEL_RANK: Record<string, number> = {
   tier0_unverified: 0,
@@ -45,7 +54,26 @@ export interface KycStatusDto {
 export class KycService {
   private readonly logger = new Logger(KycService.name);
 
-  constructor(@Inject(KYC_PROVIDER) private readonly provider: KycProviderPort) {}
+  constructor(
+    @Inject(KYC_PROVIDER) private readonly provider: KycProviderPort,
+    @Inject(KYC_LIVE_PROVIDER) private readonly live: KycProviderPort | null,
+    private readonly flags: FlagsService,
+  ) {}
+
+  /**
+   * Sprint 23: the live vendor only where `live_kyc_provider` is on for the player's state
+   * (state-by-state rollout, like payments); the mock everywhere else.
+   */
+  private async providerFor(jurisdiction: string | null): Promise<KycProviderPort> {
+    if (
+      this.live &&
+      currentStage() !== '1' &&
+      (await this.flags.isEnabled('live_kyc_provider', { jurisdiction }))
+    ) {
+      return this.live;
+    }
+    return this.provider;
+  }
 
   async status(userId: string): Promise<KycStatusDto> {
     const [u] = await db
@@ -135,6 +163,89 @@ export class KycService {
       });
     });
     return this.status(userId);
+  }
+
+  /**
+   * Sprint 23: an immediate check (Monnify BVN/NIN match). The provider is called outside
+   * any transaction; its answer, the session row, the identity number (encrypted) and the
+   * tier change then commit together.
+   */
+  async verify(
+    userId: string,
+    input: Omit<KycSubmission, 'userId' | 'phone'>,
+    now = new Date(),
+  ): Promise<KycStatusDto & { reason: string | null }> {
+    const [u] = await db
+      .select({
+        tier: schema.users.identityTier,
+        ageStatus: schema.users.ageVerificationStatus,
+        phone: schema.users.phone,
+        state: schema.users.jurisdictionState,
+      })
+      .from(schema.users)
+      .where(eq(schema.users.id, userId));
+    if (!u) throw new NotFoundException();
+    const provider = await this.providerFor(u.state);
+    const verifyNow = provider.verifyNow?.bind(provider);
+    if (!verifyNow) throw new NotFoundException('This identity check uses the hosted flow.');
+    if (u.ageStatus === 'rejected') {
+      throw new ForbiddenException({
+        code: 'age_rejected',
+        message: 'Your age check did not pass, so money features are not available.',
+      });
+    }
+    if ((LEVEL_RANK[u.tier] ?? 0) >= (input.level === 'tier3' ? 3 : 2)) {
+      return { ...(await this.status(userId)), reason: null };
+    }
+    // Do not spend a paid check on a date of birth that cannot pass.
+    if (ageOn(input.dateOfBirth, now) < MIN_AGE) {
+      throw new ForbiddenException({
+        code: 'under_age',
+        message: `You must be at least ${MIN_AGE} to stake, deposit or withdraw.`,
+      });
+    }
+
+    const decision = await verifyNow({ ...input, userId, phone: u.phone });
+    const id = uuidv7();
+    await db.transaction(async (tx) => {
+      await tx.insert(schema.kycSessions).values({
+        id,
+        userId,
+        provider: provider.name,
+        level: input.level,
+        reference: `sync-${id}`,
+        url: null,
+        status: decision.outcome === 'verified' ? 'verified' : 'rejected',
+      });
+      await this.applyResult(
+        {
+          provider: provider.name,
+          reference: `sync-${id}`,
+          userId,
+          level: input.level,
+          outcome: decision.outcome,
+          ageVerified:
+            decision.outcome === 'verified' ? ageOn(input.dateOfBirth, now) >= MIN_AGE : null,
+          verifiedName: decision.verifiedName,
+        },
+        tx,
+      );
+      if (decision.outcome === 'verified') {
+        const row = {
+          idType: input.idType,
+          idNumberEnc: seal(secretBoxKey(env), input.idNumber),
+          idLast4: input.idNumber.slice(-4),
+          dateOfBirth: input.dateOfBirth,
+          provider: provider.name,
+          verifiedAt: now,
+        };
+        await tx
+          .insert(schema.kycIdentities)
+          .values({ userId, ...row })
+          .onConflictDoUpdate({ target: schema.kycIdentities.userId, set: row });
+      }
+    });
+    return { ...(await this.status(userId)), reason: decision.reason ?? null };
   }
 
   /** A provider callback. Returns the outcome stored on the webhook row. */

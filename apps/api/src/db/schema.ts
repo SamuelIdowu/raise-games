@@ -708,6 +708,8 @@ export const withdrawals = pgTable(
     /** The paid (→ clearing) or returned (→ available) posting. */
     settleTransactionId: uuid('settle_transaction_id').references(() => ledgerTransactions.id),
     providerReference: text('provider_reference'),
+    /** Sprint 23: the provider's transfer fee, booked as a platform cost when paid. */
+    providerFeeMinor: bigint('provider_fee_minor', { mode: 'number' }),
     attempts: integer('attempts').notNull().default(0),
     failureReason: text('failure_reason'),
     approvedById: uuid('approved_by_id').references(() => users.id),
@@ -724,6 +726,25 @@ export const withdrawals = pgTable(
     index('withdrawals_user_idx').on(t.userId, t.createdAt),
   ],
 );
+
+/**
+ * Sprint 23: the identity number a verified check matched (BVN or NIN), encrypted at rest
+ * (shared/secret-box). Monnify needs it to reserve a deposit account (CBN rule). One row
+ * per player; only the last four digits are ever shown.
+ */
+export const kycIdentities = pgTable('kyc_identities', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  /** 'bvn' | 'nin' */
+  idType: text('id_type').notNull(),
+  idNumberEnc: text('id_number_enc').notNull(),
+  idLast4: text('id_last4').notNull(),
+  /** YYYY-MM-DD as matched by the provider. */
+  dateOfBirth: text('date_of_birth').notNull(),
+  provider: text('provider').notNull(),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 /**
  * Sprint 20: one identity check with the KYC provider. The provider's callback names the

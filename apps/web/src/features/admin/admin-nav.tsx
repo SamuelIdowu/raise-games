@@ -15,6 +15,7 @@ const ITEMS = [
   { href: '/admin/tournaments', label: 'Tournaments' },
   { href: '/admin/withdrawals', label: 'Withdrawals' },
   { href: '/admin/money', label: 'Money settings' },
+  { href: '/admin/reconciliation', label: 'Reconciliation' },
   { href: '/admin/metrics', label: 'Beta metrics' },
   { href: '/admin/beta', label: 'Invites' },
   { href: '/admin/feedback', label: 'Feedback' },
