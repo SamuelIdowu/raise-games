@@ -107,8 +107,20 @@ export function ChallengeCard({
         </p>
       ) : null}
 
-      {/* Reserved for the Stage 2 rating-gap indicator; collapsed in Stage 1 (Design §8). */}
-      <div data-slot="rating-gap" hidden />
+      {/* Rating-gap indicator (ADR 0003 §4): staked challenges only, from a 200 gap. */}
+      {stake.amountMinor > 0 && !isMine && (challenge.ratingGap ?? 0) >= 200 ? (
+        <p
+          data-slot="rating-gap"
+          className="mb-3 flex items-center gap-1.5 text-caption text-warning"
+        >
+          <Icon name="alert-triangle" size={14} aria-hidden />
+          {(challenge.ratingGap ?? 0) >= 400
+            ? `Rating gap ${challenge.ratingGap}: too wide to stake. Play free instead.`
+            : `Rating gap ${challenge.ratingGap}: you will be asked to confirm.`}
+        </p>
+      ) : (
+        <div data-slot="rating-gap" hidden />
+      )}
 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-caption">
         <span className="flex items-center gap-1 text-fg-muted">

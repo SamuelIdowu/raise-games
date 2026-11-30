@@ -62,7 +62,11 @@ export interface ChallengeCardDto {
     display: string;
     band: string | null;
   };
-  ratingGap: null;
+  /**
+   * Sprint 21: the viewer's rating gap to the poster for this game (null on your own
+   * challenge or without a profile). Staked play warns from 200 and blocks from 400.
+   */
+  ratingGap: number | null;
   isMine: boolean;
   /** Addressed to the viewer (direct, or a group they are in): they can accept or decline. */
   isForMe: boolean;
@@ -94,6 +98,7 @@ export function toChallengeCard(
   viewerId: string,
   now: Date = new Date(),
   group?: GroupMember[],
+  viewerRating?: number,
 ): ChallengeCardDto {
   const inGroup = !!group?.some((m) => m.userId === viewerId && !m.declined);
   const rankTier = rankTierForRating(row.rating);
@@ -125,14 +130,26 @@ export function toChallengeCard(
     stake: {
       amountMinor: row.stakeAmountMinor,
       currency: row.currency,
-      display:
-        row.stakeAmountMinor === 0 ? 'Free' : `${row.currency} ${row.stakeAmountMinor / 100}`,
+      display: stakeDisplay(row.stakeAmountMinor, row.currency),
       band: null,
     },
-    ratingGap: null,
+    ratingGap:
+      row.posterId === viewerId || viewerRating === undefined
+        ? null
+        : Math.abs(row.rating - viewerRating),
     isMine: row.posterId === viewerId,
     isForMe: (Boolean(row.targetPlayerId) && row.targetPlayerId === viewerId) || inGroup,
     audience: group && group.length > 0 ? 'group' : row.targetPlayerId ? 'direct' : 'open',
     ...(group && group.length > 0 ? { group } : {}),
   };
+}
+
+/** "Free", "₦1,500" or "₦1,500.50" (other currencies: "1,500 XAB"). Minor units in. */
+export function stakeDisplay(minor: number, currency: string): string {
+  if (minor === 0) return 'Free';
+  const major = (minor / 100).toLocaleString('en-NG', {
+    minimumFractionDigits: minor % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+  return currency === 'NGN' ? `₦${major}` : `${major} ${currency}`;
 }

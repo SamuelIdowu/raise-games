@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { challengesApi, type ChallengeCard } from '@raise/api-client';
 import { useToast } from '@/components/ui';
 import { refresh } from '@/lib/use-api';
+import { useStakeConfirm } from '@/components/challenge/stake-confirm';
 
 /**
  * Accept / decline / cancel with one pending id, toasts, and a refresh of every
@@ -14,6 +15,7 @@ export function useChallengeActions(onChanged?: () => void) {
   const router = useRouter();
   const { toast } = useToast();
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const confirmStake = useStakeConfirm();
 
   const run = async (
     c: ChallengeCard,
@@ -42,9 +44,12 @@ export function useChallengeActions(onChanged?: () => void) {
   return {
     pendingId,
     accept: async (c: ChallengeCard) => {
+      // Sprint 21: staked challenges state the amounts and rating gap first.
+      const opts = await confirmStake(c);
+      if (!opts) return;
       const res = (await run(
         c,
-        () => challengesApi.accept(c.id),
+        () => challengesApi.accept(c.id, opts),
         'Challenge accepted',
         'Could not accept',
       )) as { matchId: string } | null;

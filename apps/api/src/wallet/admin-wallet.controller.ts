@@ -1,0 +1,218 @@
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Put,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { z } from 'zod';
+import { CurrentUser } from '../auth/current-user.decorator';
+import { JwtAuthGuard, type AuthedUser } from '../auth/jwt-auth.guard';
+import { StaffMfaGuard, StepUp } from '../moderation/mfa';
+import { ZodValidationPipe } from '../shared/zod-validation.pipe';
+import { MoneyAdminService } from './money-admin.service';
+import { WalletAccountService } from './wallet-account.service';
+import { WITHDRAWAL_STATUSES } from './withdrawals.rules';
+import { WithdrawalsService } from './withdrawals.service';
+
+const currency = z.string().regex(/^[A-Z]{3}$/);
+const minor = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
+const idParam = z.object({ id: z.uuid() });
+type IdParam = z.infer<typeof idParam>;
+
+const queueQ = z.object({
+  status: z.enum(WITHDRAWAL_STATUSES).default('review'),
+  cursor: z.string().max(500).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+});
+const noteBody = z.object({ note: z.string().trim().max(500).optional() });
+const reasonBody = z.object({ reason: z.string().trim().min(5).max(500) });
+
+const feeScheduleBody = z.object({
+  currency,
+  feeBps: z.number().int().min(0).max(10_000),
+  payoutHoldHours: z
+    .number()
+    .int()
+    .min(0)
+    .max(24 * 30),
+  stakeBands: z
+    .array(z.object({ label: z.string().trim().min(1).max(40), minMinor: minor, maxMinor: minor }))
+    .max(20)
+    .default([]),
+});
+const stakeLimitBody = z.object({
+  scope: z.enum(['tier', 'restriction']),
+  key: z.string().trim().min(1).max(64),
+  currency,
+  maxStakeMinor: minor,
+});
+const withdrawalLimitBody = z.object({
+  scope: z.enum(['tier', 'default']),
+  key: z.string().trim().min(1).max(64),
+  currency,
+  minMinor: minor.min(1),
+  maxPerRequestMinor: minor,
+  dailyMaxMinor: minor,
+  monthlyMaxMinor: minor,
+  reviewThresholdMinor: minor.min(1),
+  secondApproverThresholdMinor: minor,
+  destinationCooldownHours: z
+    .number()
+    .int()
+    .min(0)
+    .max(24 * 30),
+});
+const ledgerQ = z.object({
+  currency: currency.default('NGN'),
+  cursor: z.string().max(500).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+});
+
+/**
+ * Sprint 19: the admin money console (UX "Stage 2 adds: a payout and withdrawal review
+ * queue, refunds, fee configuration, and stake-limit settings"). Staff MFA on every route;
+ * decisions that move money or change fees need a fresh code (step-up). The services
+ * check that the caller is an admin.
+ */
+@Controller('admin/wallet')
+@UseGuards(JwtAuthGuard, StaffMfaGuard)
+export class AdminWalletController {
+  constructor(
+    private readonly withdrawals: WithdrawalsService,
+    private readonly money: MoneyAdminService,
+    private readonly accounts: WalletAccountService,
+  ) {}
+
+  // ---------------------------------------------------------------- withdrawals
+
+  @Get('withdrawals')
+  queue(
+    @CurrentUser() me: AuthedUser,
+    @Query(new ZodValidationPipe(queueQ)) q: z.infer<typeof queueQ>,
+  ) {
+    return this.withdrawals.queue(me, q);
+  }
+
+  @Get('withdrawals/:id')
+  detail(@CurrentUser() me: AuthedUser, @Param(new ZodValidationPipe(idParam)) p: IdParam) {
+    return this.withdrawals.detail(me, p.id);
+  }
+
+  @Post('withdrawals/:id/approve')
+  @HttpCode(200)
+  @StepUp()
+  approve(
+    @CurrentUser() me: AuthedUser,
+    @Param(new ZodValidationPipe(idParam)) p: IdParam,
+    @Body(new ZodValidationPipe(noteBody)) b: z.infer<typeof noteBody>,
+  ) {
+    return this.withdrawals.approve(me, p.id, b.note);
+  }
+
+  @Post('withdrawals/:id/reject')
+  @HttpCode(200)
+  @StepUp()
+  reject(
+    @CurrentUser() me: AuthedUser,
+    @Param(new ZodValidationPipe(idParam)) p: IdParam,
+    @Body(new ZodValidationPipe(reasonBody)) b: z.infer<typeof reasonBody>,
+  ) {
+    return this.withdrawals.reject(me, p.id, b.reason);
+  }
+
+  @Post('withdrawals/:id/retry')
+  @HttpCode(200)
+  retry(@CurrentUser() me: AuthedUser, @Param(new ZodValidationPipe(idParam)) p: IdParam) {
+    return this.withdrawals.retry(me, p.id);
+  }
+
+  @Post('withdrawals/:id/give-up')
+  @HttpCode(200)
+  @StepUp()
+  giveUp(
+    @CurrentUser() me: AuthedUser,
+    @Param(new ZodValidationPipe(idParam)) p: IdParam,
+    @Body(new ZodValidationPipe(reasonBody)) b: z.infer<typeof reasonBody>,
+  ) {
+    return this.withdrawals.giveUp(me, p.id, b.reason);
+  }
+
+  // ---------------------------------------------------------------- fees and limits
+
+  @Get('fee-schedules')
+  feeSchedules(@CurrentUser() me: AuthedUser) {
+    return this.money.listFeeSchedules(me);
+  }
+
+  @Post('fee-schedules')
+  createFeeSchedule(
+    @CurrentUser() me: AuthedUser,
+    @Body(new ZodValidationPipe(feeScheduleBody)) b: z.infer<typeof feeScheduleBody>,
+  ) {
+    return this.money.createFeeSchedule(me, b);
+  }
+
+  @Post('fee-schedules/:id/activate')
+  @HttpCode(200)
+  @StepUp()
+  activateFeeSchedule(
+    @CurrentUser() me: AuthedUser,
+    @Param(new ZodValidationPipe(idParam)) p: IdParam,
+  ) {
+    return this.money.activateFeeSchedule(me, p.id);
+  }
+
+  @Get('stake-limits')
+  stakeLimits(@CurrentUser() me: AuthedUser) {
+    return this.money.listStakeLimits(me);
+  }
+
+  @Put('stake-limits')
+  @StepUp()
+  setStakeLimit(
+    @CurrentUser() me: AuthedUser,
+    @Body(new ZodValidationPipe(stakeLimitBody)) b: z.infer<typeof stakeLimitBody>,
+  ) {
+    return this.money.setStakeLimit(me, b);
+  }
+
+  @Get('withdrawal-limits')
+  withdrawalLimits(@CurrentUser() me: AuthedUser) {
+    return this.money.listWithdrawalLimits(me);
+  }
+
+  @Put('withdrawal-limits')
+  @StepUp()
+  setWithdrawalLimit(
+    @CurrentUser() me: AuthedUser,
+    @Body(new ZodValidationPipe(withdrawalLimitBody)) b: z.infer<typeof withdrawalLimitBody>,
+  ) {
+    return this.money.setWithdrawalLimit(me, b);
+  }
+
+  // ---------------------------------------------------------------- per-player ledger
+
+  @Get('users/:id')
+  async userWallet(
+    @CurrentUser() me: AuthedUser,
+    @Param(new ZodValidationPipe(idParam)) p: IdParam,
+    @Query(new ZodValidationPipe(ledgerQ)) q: z.infer<typeof ledgerQ>,
+  ) {
+    assertAdmin(me);
+    const [summary, history] = await Promise.all([
+      this.accounts.summary(p.id, q.currency),
+      this.accounts.history(p.id, q.currency, { cursor: q.cursor, limit: q.limit }),
+    ]);
+    return { summary, history };
+  }
+}
+
+function assertAdmin(me: AuthedUser) {
+  if (me.role !== 'admin') throw new ForbiddenException('Admins only');
+}

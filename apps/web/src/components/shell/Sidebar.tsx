@@ -6,6 +6,7 @@ import { Avatar, Icon, type IconName } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { signOut } from '@/lib/session';
 import { useMyProfiles } from '@/lib/app-data';
+import { useStaking } from '@/lib/staking';
 import { NAV_ITEMS, isActive, useNavBadges } from './BottomNav';
 import { useGame } from './GameProvider';
 import { useSidebarCollapsed } from './sidebar-state';
@@ -92,6 +93,7 @@ export function SidebarNav({
 }) {
   const pathname = usePathname() ?? '';
   const badges = useNavBadges();
+  const walletOpen = useStaking().info !== null;
   return (
     <nav aria-label="Primary" className="flex flex-col gap-0.5">
       {NAV_ITEMS.map((item) => (
@@ -106,7 +108,11 @@ export function SidebarNav({
         />
       ))}
       <div className="my-2.5 h-px bg-line" />
-      {SECONDARY.map((item) => (
+      {/* Sprint 21: the wallet appears once it is open in the player's state. */}
+      {(walletOpen
+        ? [{ href: '/wallet', label: 'Wallet', icon: 'wallet' as IconName }, ...SECONDARY]
+        : SECONDARY
+      ).map((item) => (
         <NavLink
           key={item.href}
           {...item}

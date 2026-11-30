@@ -18,7 +18,7 @@ export class ProviderRegistry {
     private readonly flags: FlagsService,
   ) {}
 
-  /** Stage 2 wiring point. Nothing calls this in Stage 1. */
+  /** Stage 2 wiring point: WalletModule registers Monnify when MONNIFY_* is configured. */
   registerLive(provider: WalletProviderPort): void {
     this.live.set(provider.name, provider);
   }
@@ -39,5 +39,10 @@ export class ProviderRegistry {
 
   get mockProvider(): MockProviderAdapter {
     return this.mock;
+  }
+
+  /** Every registered provider, mock first (reconciliation walks them all). */
+  all(): WalletProviderPort[] {
+    return [this.mock, ...this.live.values()];
   }
 }
