@@ -1,0 +1,68 @@
+# Render Blueprint for the staging API (decision 0008, docs/runbooks/staging-free.md).
+# Apply it in a SECOND Render workspace: Blueprint path `render-api.yaml`. Each workspace has
+# 750 free hours a month, enough for one always-on service, and render.yaml's web app uses the
+# first workspace's hours. Redis stays in the first workspace (render.yaml); the API reaches it
+# over the external rediss:// URL. Postgres and file storage are on Supabase.
+services:
+  - type: web
+    name: raise-api-staging
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    # The free plan has no pre-deploy step, so migrations run before boot. The advisory lock
+    # makes a second, concurrent run wait.
+    dockerCommand: sh -c "node dist/db/migrate.js && exec node --require ./dist/instrument.js dist/main.js"
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: staging
+      - key: PORT
+        value: '3001'
+      - key: TRUST_PROXY
+        value: '1' # Render's load balancer
+      - key: NODE_OPTIONS
+        value: --max-old-space-size=384 # 512 MB instance
+      - key: OTP_MOCK_ENABLED
+        value: 'false'
+      - key: SMS_PROVIDER
+        value: twilio
+      - key: STORAGE_REGION
+        value: eu-west-1 # the Supabase project's region (Ireland); must match it
+      - key: STORAGE_FORCE_PATH_STYLE
+        value: 'true'
+      - key: R2_BUCKET
+        value: raise-proof-screenshots
+      # Filled in on the dashboard (sync: false). Sources: docs/runbooks/staging-credentials.md.
+      - key: JWT_ACCESS_SECRET
+        sync: false
+      - key: MFA_ENCRYPTION_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false # Supabase session pooler, ?sslmode=require&uselibpqcompat=true
+      - key: REDIS_URL
+        sync: false # rediss:// external URL of raise-redis-staging (first workspace)
+      - key: WEB_ORIGIN
+        sync: false # https://raise-web-staging.onrender.com
+      - key: APP_URL
+        sync: false # same as WEB_ORIGIN
+      - key: SMS_API_KEY
+        sync: false # Twilio ACCOUNT_SID:AUTH_TOKEN
+      - key: SMS_SENDER_ID
+        sync: false
+      - key: SMS_ALLOWLIST
+        sync: false
+      - key: TURNSTILE_SECRET_KEY
+        sync: false
+      - key: STORAGE_ENDPOINT
+        sync: false # https://<ref>.storage.supabase.co/storage/v1/s3
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false
+      # Optional: email-code and Google sign-in (Clerk). Unset = phone sign-in only.
+      - key: CLERK_SECRET_KEY
+        sync: false # sk_test_... from the Clerk dashboard
