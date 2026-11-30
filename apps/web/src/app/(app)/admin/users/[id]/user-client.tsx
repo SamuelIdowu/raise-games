@@ -79,6 +79,12 @@ export function UserDetailClient() {
         <Button variant="ghost" onClick={() => setDialog('reveal')}>
           Reveal phone
         </Button>
+        <Link
+          href={`/admin/users/${id}/wallet`}
+          className="inline-flex min-h-11 items-center px-3 text-body-sm font-semibold text-accent hover:underline"
+        >
+          Wallet ledger
+        </Link>
       </AdminHeader>
 
       <dl className="grid grid-cols-2 gap-3 text-body-sm md:grid-cols-4">

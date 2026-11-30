@@ -2,6 +2,7 @@
 
 import { authApi, clearTokens, getRefreshToken } from '@raise/api-client';
 import { closeSocket } from './realtime';
+import { SIGN_IN_PATH } from './sign-in';
 
 /**
  * Signs the player out (F3.2, audit B9). `everywhere` revokes every device session; otherwise
@@ -21,6 +22,6 @@ export async function signOut({ everywhere = false }: { everywhere?: boolean } =
   } finally {
     closeSocket();
     clearTokens();
-    window.location.assign('/onboarding/phone');
+    window.location.assign(SIGN_IN_PATH);
   }
 }

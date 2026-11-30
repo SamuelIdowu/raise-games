@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { authApi, clearTokens, type MeResponse } from '@raise/api-client';
+import { authApi, clearTokens, limitsApi, type MeResponse } from '@raise/api-client';
 import { Banner, Button, ButtonLink, Card, PageHeader, Sheet } from '@/components/ui';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { signOut } from '@/lib/session';
@@ -11,6 +11,14 @@ import { closeSocket } from '@/lib/realtime';
 function maskPhone(phone: string): string {
   const m = /^\+234(\d{3})\d+(\d{4})$/.exec(phone);
   return m ? `+234 ${m[1]} *** ${m[2]}` : phone.replace(/\d(?=\d{4})/g, '*');
+}
+
+function signInLabel(methods: ('phone' | 'clerk')[]): string {
+  const phone = methods.includes('phone');
+  const clerk = methods.includes('clerk');
+  if (phone && clerk) return 'Phone code, email or Google';
+  if (clerk) return 'Email or Google';
+  return 'Phone code';
 }
 
 /**
@@ -28,6 +36,8 @@ export default function SettingsPage() {
   const [typed, setTyped] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  /** Sprint 20: money controls show once staked play is open in the player's state. */
+  const [moneyOpen, setMoneyOpen] = useState(false);
 
   /** Audit B28: the export as a JSON file the player keeps. */
   const downloadData = async () => {
@@ -70,6 +80,10 @@ export default function SettingsPage() {
       .catch((e: unknown) =>
         setError(e instanceof Error ? e.message : 'Could not load your account.'),
       );
+    limitsApi
+      .get()
+      .then(() => setMoneyOpen(true))
+      .catch(() => setMoneyOpen(false));
   }, []);
 
   return (
@@ -85,7 +99,11 @@ export default function SettingsPage() {
           <dt className="label-caps text-fg-subtle">Username</dt>
           <dd className="text-fg">{me?.displayName ?? '—'}</dd>
           <dt className="label-caps text-fg-subtle">Phone</dt>
-          <dd className="tabular text-fg">{me ? maskPhone(me.phone) : '—'}</dd>
+          <dd className="tabular text-fg">
+            {!me ? '—' : me.phone ? maskPhone(me.phone) : 'Not added'}
+          </dd>
+          <dt className="label-caps text-fg-subtle">Sign in with</dt>
+          <dd className="text-fg">{me ? signInLabel(me.signInMethods) : '—'}</dd>
           <dt className="label-caps text-fg-subtle">State</dt>
           <dd className="text-fg">{me?.jurisdictionState ?? 'Not set'}</dd>
         </dl>
@@ -115,6 +133,26 @@ export default function SettingsPage() {
           </ButtonLink>
         </div>
       </Card>
+
+      {moneyOpen ? (
+        <Card as="section" aria-labelledby="money-heading" className="flex flex-col gap-3">
+          <h2 id="money-heading" className="eyebrow">
+            Money and safety
+          </h2>
+          <p className="text-body-sm text-fg">
+            Verify your identity to deposit, stake and withdraw. Set stake and deposit limits, or
+            take a break.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <ButtonLink href="/settings/identity" variant="secondary" arrow>
+              Identity
+            </ButtonLink>
+            <ButtonLink href="/settings/limits" variant="secondary" arrow>
+              Limits and breaks
+            </ButtonLink>
+          </div>
+        </Card>
+      ) : null}
 
       <Card as="section" aria-labelledby="sessions-heading" className="flex flex-col gap-3">
         <h2 id="sessions-heading" className="eyebrow">

@@ -16,9 +16,11 @@ import { ZodValidationPipe } from '../shared/zod-validation.pipe';
 import { enforceRateLimit } from '../shared/rate-limit';
 import { ChallengesService } from './challenges.service';
 import {
+  acceptBodySchema,
   boardQuerySchema,
   createChallengeSchema,
   challengeIdParamSchema,
+  type AcceptBody,
   type BoardQuery,
   type CreateChallengeRequest,
   type ChallengeIdParam,
@@ -65,9 +67,12 @@ export class ChallengesController {
   async accept(
     @CurrentUser() user: AuthedUser,
     @Param(new ZodValidationPipe(challengeIdParamSchema)) params: ChallengeIdParam,
+    @Body(new ZodValidationPipe(acceptBodySchema)) body: AcceptBody,
   ) {
     await enforceRateLimit(`rl:challenges:accept:${user.sub}`, 30, 60_000);
-    return this.challenges.acceptChallenge(params.id, user.sub);
+    return this.challenges.acceptChallenge(params.id, user.sub, {
+      confirmRatingGap: body?.confirmRatingGap,
+    });
   }
 
   @Patch(':id/decline')

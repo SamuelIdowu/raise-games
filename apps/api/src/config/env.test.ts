@@ -103,6 +103,23 @@ describe('env schema', () => {
     expect(env.REDIS_URL.startsWith('rediss://')).toBe(true);
   });
 
+  it('Clerk is optional: empty keys mean off, a wrong key type is refused', () => {
+    const off = loadEnv({
+      ...deployed,
+      NODE_ENV: 'staging',
+      CLERK_SECRET_KEY: '',
+      CLERK_JWT_KEY: '',
+    });
+    expect(off.CLERK_SECRET_KEY).toBeUndefined();
+    expect(off.CLERK_JWT_KEY).toBeUndefined();
+    const on = loadEnv({ ...deployed, NODE_ENV: 'staging', CLERK_SECRET_KEY: 'sk_test_abc' });
+    expect(on.CLERK_SECRET_KEY).toBe('sk_test_abc');
+    // A publishable key pasted into the secret slot is caught at boot.
+    expect(() =>
+      loadEnv({ ...deployed, NODE_ENV: 'staging', CLERK_SECRET_KEY: 'pk_test_abc' }),
+    ).toThrow('CLERK_SECRET_KEY');
+  });
+
   it('rejects URLs for the wrong service', () => {
     expect(() => loadEnv({ ...deployed, NODE_ENV: 'staging', REDIS_URL: 'http://x' })).toThrow(
       'REDIS_URL',

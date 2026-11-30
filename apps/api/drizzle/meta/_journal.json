@@ -155,6 +155,34 @@
       "when": 1795721582992,
       "tag": "0021_group_challenge_targets",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795866028466,
+      "tag": "0022_clerk_users",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1795869617254,
+      "tag": "0023_stage2_wallet",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1795871888357,
+      "tag": "0024_stage2_withdrawals",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795881171759,
+      "tag": "0025_stage2_kyc_rg",
+      "breakpoints": true
     }
   ]
 }

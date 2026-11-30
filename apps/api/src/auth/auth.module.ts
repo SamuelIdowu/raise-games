@@ -8,6 +8,8 @@ import { SmsService } from './sms.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { RolesGuard } from './roles.guard';
 import { parseTtl } from './auth.utils';
+import { ClerkAuthService } from './clerk-auth.service';
+import { CLERK_GATEWAY, ClerkBackendGateway } from './clerk.gateway';
 
 @Module({
   imports: [
@@ -17,7 +19,15 @@ import { parseTtl } from './auth.utils';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, AccountService, SmsService, JwtAuthGuard, RolesGuard],
+  providers: [
+    AuthService,
+    AccountService,
+    ClerkAuthService,
+    { provide: CLERK_GATEWAY, useClass: ClerkBackendGateway },
+    SmsService,
+    JwtAuthGuard,
+    RolesGuard,
+  ],
   exports: [AuthService, JwtAuthGuard, RolesGuard, JwtModule],
 })
 export class AuthModule {}

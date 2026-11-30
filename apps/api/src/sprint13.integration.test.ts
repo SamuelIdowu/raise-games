@@ -135,6 +135,8 @@ describe('Sprint 13 - ledger & stage 2 foundations', () => {
 
   const avail = (u: string) => ledger.balance({ type: 'user_available', owner: u }, CUR);
   const held = (u: string) => ledger.balance({ type: 'user_held', owner: u }, CUR);
+  // Sprint 18: winnings wait in pending until the dispute window closes.
+  const pending = (u: string) => ledger.balance({ type: 'user_pending', owner: u }, CUR);
 
   async function deposit(userId: string, amountMinor: number, eventId = uuidv7()) {
     const body = JSON.stringify({
@@ -143,7 +145,11 @@ describe('Sprint 13 - ledger & stage 2 foundations', () => {
       data: { userId, currency: CUR, amountMinor },
     });
     const sig = signPayload(SECRET, body, Math.floor(Date.now() / 1000));
-    return { result: await wallet.receiveWebhook('mock', body, sig), body, eventId };
+    return {
+      result: await wallet.receiveWebhook('mock', body, { 'raise-signature': sig }),
+      body,
+      eventId,
+    };
   }
 
   async function flag(key: string, enabled: boolean, stage = '1') {
@@ -194,6 +200,7 @@ describe('Sprint 13 - ledger & stage 2 foundations', () => {
     await retryOnDeadlock(async () => {
       await db.transaction(async (tx) => {
         await tx.execute(sql`SET LOCAL raise.allow_purge = 'on'`);
+        await tx.delete(schema.payoutReleases).where(eq(schema.payoutReleases.currency, CUR));
         await tx.delete(schema.ledgerHolds).where(eq(schema.ledgerHolds.currency, CUR));
         await tx.execute(sql`
         DELETE FROM ledger_entries WHERE transaction_id IN
@@ -351,11 +358,9 @@ describe('Sprint 13 - ledger & stage 2 foundations', () => {
     it('replayed webhooks create no duplicate entries; bad signatures are refused', async () => {
       const u = await player('hook');
       const { body, eventId } = await deposit(u, 2_500);
-      const replay = await wallet.receiveWebhook(
-        'mock',
-        body,
-        signPayload(SECRET, body, Math.floor(Date.now() / 1000)),
-      );
+      const replay = await wallet.receiveWebhook('mock', body, {
+        'raise-signature': signPayload(SECRET, body, Math.floor(Date.now() / 1000)),
+      });
       expect(replay.status).toBe('duplicate');
       expect(await avail(u)).toBe(2_500);
       const txns = await db
@@ -365,19 +370,23 @@ describe('Sprint 13 - ledger & stage 2 foundations', () => {
       expect(txns).toHaveLength(1);
 
       await expect(
-        wallet.receiveWebhook('mock', body, 't=1,v1=' + '0'.repeat(64)),
+        wallet.receiveWebhook('mock', body, { 'raise-signature': 't=1,v1=' + '0'.repeat(64) }),
       ).rejects.toMatchObject({
         status: 401,
       });
       const tampered = body.replace('2500', '9999999');
       await expect(
-        wallet.receiveWebhook(
-          'mock',
-          tampered,
-          signPayload('wrong-secret-wrong-secret', tampered, Math.floor(Date.now() / 1000)),
-        ),
+        wallet.receiveWebhook('mock', tampered, {
+          'raise-signature': signPayload(
+            'wrong-secret-wrong-secret',
+            tampered,
+            Math.floor(Date.now() / 1000),
+          ),
+        }),
       ).rejects.toMatchObject({ status: 401 });
-      await expect(wallet.receiveWebhook('stripe', body, 'x')).rejects.toMatchObject({
+      await expect(
+        wallet.receiveWebhook('stripe', body, { 'raise-signature': 'x' }),
+      ).rejects.toMatchObject({
         status: 404,
       });
     });
@@ -410,8 +419,9 @@ describe('Sprint 13 - ledger & stage 2 foundations', () => {
       });
       await wallet.handle(confirmed);
       await wallet.handle(confirmed);
-      // Pot 40,000 at 500 bps: fee 2,000, winner gets 38,000.
-      expect(await avail(a)).toBe(30_000 + 38_000);
+      // Pot 40,000 at 500 bps: fee 2,000, winner gets 38,000 (pending, Sprint 18).
+      expect(await avail(a)).toBe(30_000);
+      expect(await pending(a)).toBe(38_000);
       expect(await avail(b)).toBe(30_000);
       expect(await held(a)).toBe(0);
       expect(await held(b)).toBe(0);
@@ -432,10 +442,10 @@ describe('Sprint 13 - ledger & stage 2 foundations', () => {
       await wallet.handle(event('challenge.accepted', { challengeId, acceptorId: b, matchId }));
       const disputeId = uuidv7();
       await wallet.handle(ruled(matchId, a, b, 1, a, 'apply', { disputeId }));
-      expect(await avail(a)).toBe(19_000);
+      expect(await pending(a)).toBe(19_000);
       await wallet.handle(ruled(matchId, a, b, 2, b, 'reverse_and_apply', { disputeId }));
-      expect(await avail(a)).toBe(0);
-      expect(await avail(b)).toBe(19_000);
+      expect(await pending(a)).toBe(0);
+      expect(await pending(b)).toBe(19_000);
     });
 
     it('a void ruling or a cancelled match refunds both stakes without a fee', async () => {
@@ -477,7 +487,7 @@ describe('Sprint 13 - ledger & stage 2 foundations', () => {
       await wallet.handle(
         event('match.confirmed', { matchId, winnerUserId: b, loserUserId: a, draw: false }),
       );
-      expect(await avail(b)).toBe(1_900);
+      expect(await pending(b)).toBe(1_900);
       expect(await held(a)).toBe(0);
     });
 

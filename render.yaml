@@ -24,6 +24,9 @@ services:
         sync: false # https://<project-ref>.storage.supabase.co
       - key: NEXT_PUBLIC_TURNSTILE_SITE_KEY
         sync: false
+      # Optional: email-code and Google sign-in. Leave empty to offer phone sign-in only.
+      - key: NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+        sync: false # pk_test_... from the Clerk dashboard
 
   # BullMQ queues, rate limits and Socket.IO fan-out. Free: 25 MB, 50 connections, no
   # persistence (a restart loses queued jobs; the outbox relay and expiry sweeper re-drive

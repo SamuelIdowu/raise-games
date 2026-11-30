@@ -15,6 +15,7 @@ import {
   LedgerRuleError,
   accountRef,
   allowsNegative,
+  isUserAccount,
   normalisePosting,
   requestHash,
   reversalLegs,
@@ -288,7 +289,7 @@ export class LedgerService {
         id: uuidv7(),
         accountRef: ref,
         accountType: key.type,
-        ownerId: key.type.startsWith('user_') ? key.owner! : null,
+        ownerId: isUserAccount(key.type) ? key.owner! : null,
         currency,
         allowNegative: allowsNegative(key.type),
       })
@@ -309,7 +310,7 @@ export class LedgerService {
 }
 
 function keyFromRow(type: AccountKey['type'], ownerId: string | null, ref: string): AccountKey {
-  if (type === 'user_available' || type === 'user_held') return { type, owner: ownerId! };
+  if (isUserAccount(type)) return { type, owner: ownerId! };
   if (type === 'provider_clearing') return { type, owner: ref.split(':')[1] };
   return { type };
 }

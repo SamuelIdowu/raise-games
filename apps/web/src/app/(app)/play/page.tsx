@@ -23,6 +23,9 @@ import { refresh } from '@/lib/use-api';
 import { useNow } from '@/lib/use-now';
 import { getSocket } from '@/lib/realtime';
 import { ChallengeDetailSheet } from '@/components/challenge/challenge-detail-sheet';
+import { useStakeConfirm } from '@/components/challenge/stake-confirm';
+import { formatMinor } from '@/lib/money';
+import { useStaking } from '@/lib/staking';
 import {
   CreateChallengeSheet,
   type DirectTarget,
@@ -66,6 +69,31 @@ export default function PlayPage() {
   // The board starts on the game picked in the header; "All games" is a local override.
   const [selectedGame, setSelectedGame] = useState<string>(currentGame);
   const [view, setView] = useState<'board' | 'players'>('board');
+  // Sprint 21: stake-first board (ADR 0003 §4): filter by band once staking is open.
+  const confirmStake = useStakeConfirm();
+  const { info: staking } = useStaking();
+  const [band, setBand] = useState('all');
+  const bandOptions = [
+    { value: 'all', label: 'All stakes' },
+    { value: 'free', label: 'Free' },
+    ...(staking?.stakeBands ?? []).map((b, i) => ({
+      value: String(i),
+      label: `${b.label}: ${formatMinor(b.minMinor)}–${formatMinor(b.maxMinor)}`,
+    })),
+  ];
+  const stakeRange = (q: BoardQuery) => {
+    if (band === 'free') {
+      q.minStake = 0;
+      q.maxStake = 0;
+    } else if (band !== 'all') {
+      const b = staking?.stakeBands[Number(band)];
+      if (b) {
+        q.minStake = b.minMinor;
+        q.maxStake = b.maxMinor;
+      }
+    }
+    return q;
+  };
 
   const [challenges, setChallenges] = useState<ChallengeCardData[]>([]);
   const [forMe, setForMe] = useState<ChallengeCardData[]>([]);
@@ -107,7 +135,7 @@ export default function PlayPage() {
   const loadFirstPage = useCallback(async () => {
     const seq = ++requestSeq.current;
     lastLoad.current = Date.now();
-    const q: BoardQuery = { limit: 20 };
+    const q: BoardQuery = stakeRange({ limit: 20 });
     if (selectedGame !== 'all') q.game = selectedGame;
     try {
       const [board, mine] = await Promise.all([
@@ -125,7 +153,8 @@ export default function PlayPage() {
     } finally {
       if (seq === requestSeq.current) setLoading(false);
     }
-  }, [selectedGame]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- stakeRange reads band + bands
+  }, [selectedGame, band, staking]);
 
   useEffect(() => {
     // loadFirstPage sets state only after its fetch resolves; the rule cannot see past the await.
@@ -159,7 +188,7 @@ export default function PlayPage() {
     if (!nextCursor) return;
     setLoadingMore(true);
     try {
-      const q: BoardQuery = { limit: 20, cursor: nextCursor };
+      const q: BoardQuery = stakeRange({ limit: 20, cursor: nextCursor });
       if (selectedGame !== 'all') q.game = selectedGame;
       const page = await challengesApi.list(q);
       setChallenges((prev) => [
@@ -178,9 +207,12 @@ export default function PlayPage() {
   const findChallenge = (id: string) => all.find((c) => c.id === id);
 
   const accept = async (c: ChallengeCardData) => {
+    // Sprint 21: staked challenges state the amounts and rating gap first.
+    const opts = await confirmStake(c);
+    if (!opts) return;
     setPendingId(c.id);
     try {
-      const { matchId } = await challengesApi.accept(c.id);
+      const { matchId } = await challengesApi.accept(c.id, opts);
       toast({
         title: 'Challenge accepted',
         description: 'Opening the match room.',
@@ -271,6 +303,20 @@ export default function PlayPage() {
             }}
           />
         </div>
+
+        {staking && staking.stakeBands.length > 0 ? (
+          <div className="min-w-48 flex-1 sm:flex-none">
+            <Select
+              label="Stake"
+              value={band}
+              options={bandOptions}
+              onChange={(v) => {
+                setBand(v);
+                setLoading(true);
+              }}
+            />
+          </div>
+        ) : null}
 
         {/* Segmented control: same height as the fields beside it. */}
         <div

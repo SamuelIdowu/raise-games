@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+/** `KEY=` in an env file means "not set", not an empty value that fails validation. */
+function blankAsUnset<T extends z.ZodTypeAny>(schema: T) {
+  return z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), schema);
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'staging', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().positive().default(3001),
@@ -32,6 +37,17 @@ const envSchema = z.object({
    * webhook route does not exist. Refused in production (like mock OTP).
    */
   MOCK_PROVIDER_WEBHOOK_SECRET: z.string().min(16).optional(),
+  /**
+   * Sprint 22: Monnify (first live wallet provider, owner decision 2026-11-28). The adapter
+   * registers only when all of these are set, and is used only where the
+   * `live_wallet_provider` flag is on. Sandbox: https://sandbox.monnify.com.
+   */
+  MONNIFY_BASE_URL: blankAsUnset(z.url().optional()),
+  MONNIFY_API_KEY: blankAsUnset(z.string().min(8).optional()),
+  MONNIFY_SECRET_KEY: blankAsUnset(z.string().min(8).optional()),
+  MONNIFY_CONTRACT_CODE: blankAsUnset(z.string().min(4).optional()),
+  /** The merchant wallet account number disbursements are paid from. */
+  MONNIFY_WALLET_ACCOUNT: blankAsUnset(z.string().min(6).optional()),
   /**
    * Sprint 15: new WebSocket handshakes allowed per IP per minute. 60 suits players
    * (several devices behind one carrier NAT); load generators raise it on staging.
@@ -93,6 +109,16 @@ const envSchema = z.object({
    */
   SCREENSHOT_RETENTION_DAYS: z.coerce.number().int().min(1).optional(),
   CHAT_RETENTION_DAYS: z.coerce.number().int().min(1).optional(),
+  // ---- Clerk: email-code and Google sign-in, beside phone OTP. Optional: unset turns the
+  // POST /auth/clerk route off (404), and phone OTP stays the only way in.
+  CLERK_SECRET_KEY: blankAsUnset(z.string().startsWith('sk_').optional()),
+  /** PEM public key for verifying Clerk tokens without a network call. Optional. */
+  CLERK_JWT_KEY: blankAsUnset(z.string().optional()),
+  /**
+   * Web origins allowed to have issued the Clerk session token (the token's `azp` claim),
+   * comma-separated. Defaults to WEB_ORIGIN.
+   */
+  CLERK_AUTHORIZED_PARTIES: blankAsUnset(z.string().optional()),
 });
 
 export type Env = z.infer<typeof envSchema>;

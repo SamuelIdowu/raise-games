@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Wallet,
   ArrowDownRight,
   ArrowUpRight,
   Ban,
@@ -47,6 +48,7 @@ import {
 import type { SVGProps } from 'react';
 
 export type IconName =
+  | 'wallet'
   | 'circle'
   | 'check'
   | 'check-circle'
@@ -92,6 +94,7 @@ export type IconName =
   | 'trend-down';
 
 const ICONS: Record<IconName, LucideIcon> = {
+  wallet: Wallet,
   circle: Circle,
   check: Check,
   'check-circle': CheckCircle2,

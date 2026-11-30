@@ -55,6 +55,10 @@ export const NOTIFICATION_EVENT_TYPES = new Set([
   'sanction.applied',
   'friend.requested',
   'friend.accepted',
+  'wallet.deposit_received',
+  'wallet.winnings_available',
+  'withdrawal.updated',
+  'kyc.result',
 ]);
 
 /**
@@ -282,6 +286,38 @@ export class NotificationsService implements OnModuleInit {
         if (!userId) return [];
         return [
           { userId, type: 'sanction_applied', sourceKey: key, params: { summary: str('summary') } },
+        ];
+      }
+      // Sprint 19: wallet events.
+      case 'wallet.deposit_received':
+      case 'wallet.winnings_available': {
+        const userId = str('userId');
+        if (!userId) return [];
+        const type: NotificationType =
+          event.type === 'wallet.deposit_received' ? 'deposit_received' : 'winnings_available';
+        const amountMinor = typeof p.amountMinor === 'number' ? p.amountMinor : null;
+        return [
+          { userId, type, sourceKey: key, params: { amountMinor, currency: str('currency') } },
+        ];
+      }
+      case 'kyc.result': {
+        const userId = str('userId');
+        const outcome = str('outcome');
+        if (!userId || (outcome !== 'verified' && outcome !== 'rejected')) return [];
+        return [{ userId, type: 'kyc_result', sourceKey: key, params: { outcome } }];
+      }
+      case 'withdrawal.updated': {
+        const userId = str('userId');
+        const status = str('status');
+        // "approved" is followed at once by "processing"; one message is enough.
+        if (!userId || !status || status === 'approved' || status === 'requested') return [];
+        return [
+          {
+            userId,
+            type: 'withdrawal_update',
+            sourceKey: key,
+            params: { status, withdrawalId: str('withdrawalId') },
+          },
         ];
       }
       default:

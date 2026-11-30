@@ -3,12 +3,15 @@ import type { HeldStake } from '../ledger/ledger.math';
 
 /**
  * WalletProvider port (Sprint 13, F13.2; TA "A WalletProvider port, with a feature flag per
- * stage and jurisdiction gating any real provider").
+ * stage and jurisdiction gating any real provider"). Sprint 19 adds the money-movement
+ * calls a real provider needs: deposit channels, bank name enquiry, disbursements, and
+ * verifying its own webhooks.
  *
  * Stage 1 runs every challenge through the mock with a zero stake. Stage 2 swaps in a
  * licensed provider's adapter and turns the jurisdiction flag on; nothing else changes.
- * All methods are idempotent on their key and take the caller's transaction so ledger
- * postings commit with the domain change that caused them.
+ * Ledger methods are idempotent on their key and take the caller's transaction so postings
+ * commit with the domain change that caused them. Network calls (deposit channel, name
+ * enquiry, disburse) never run inside a database transaction.
  */
 export interface WalletProviderPort {
   readonly name: string;
@@ -29,19 +32,104 @@ export interface WalletProviderPort {
     },
     tx: Tx,
   ): Promise<string | null>;
-  /** Return every held stake to its owner. */
+  /**
+   * Return every held stake to its owner. The reference is the match, or the challenge
+   * when it closed before anyone accepted (Sprint 18: the poster's stake is held at create).
+   */
   refund(
-    input: { key: string; holds: HeldStake[]; currency: string; matchId: string },
+    input: {
+      key: string;
+      holds: HeldStake[];
+      currency: string;
+      reference: { type: 'match' | 'challenge'; id: string };
+    },
     tx: Tx,
   ): Promise<string | null>;
   /** Undo an earlier release or refund (a ruling changed on appeal). */
   reverse(input: { key: string; transactionId: string }, tx: Tx): Promise<string>;
-  /** Apply a verified provider callback (deposit settled, withdrawal paid, …). */
-  applyCallback(event: ProviderEvent, tx: Tx): Promise<'applied' | 'ignored'>;
+
+  /**
+   * Check a callback's signature over the raw body (each provider signs differently) and
+   * translate it into a provider-neutral event. Throws 401 on a bad signature and 404 when
+   * this provider has no webhook secret configured.
+   */
+  verifyCallback(rawBody: string, headers: CallbackHeaders): VerifiedCallback;
+
+  /** Create (idempotently, by `reference`) the account a player pays into. */
+  createDepositChannel(input: {
+    reference: string;
+    userId: string;
+    currency: string;
+    accountName: string;
+    /** Sprint 22: Monnify asks for an email and (CBN rule) a BVN or NIN. */
+    customerEmail?: string;
+    bvn?: string;
+    nin?: string;
+  }): Promise<{ bankName: string; accountNumber: string; accountName: string }>;
+
+  /** Bank account name enquiry, before a payout destination is saved. */
+  resolveBankAccount(input: {
+    bankCode: string;
+    accountNumber: string;
+  }): Promise<{ accountName: string; bankName: string | null }>;
+
+  /**
+   * Send a withdrawal. `reference` is the withdrawal id, so a retry after a timeout cannot
+   * pay twice at the provider. The final result usually arrives later as a callback.
+   */
+  disburse(input: {
+    reference: string;
+    currency: string;
+    amountMinor: number;
+    bankCode: string;
+    accountNumber: string;
+    accountName: string;
+    narration: string;
+  }): Promise<DisburseResult>;
+
+  /**
+   * Sprint 22: where a transfer stands at the provider, for withdrawals stuck in
+   * processing (a lost callback, or a timeout when sending).
+   */
+  disbursementStatus(reference: string): Promise<DisburseResult | { status: 'unknown' }>;
+
+  /** Sprint 22: banks a player can withdraw to (code + name), from the provider. */
+  listBanks(): Promise<Array<{ code: string; name: string }>>;
+
+  /**
+   * Sprint 22: money the provider holds for the platform in this currency, in minor
+   * units, for daily reconciliation against `provider:<name>:clearing`.
+   */
+  walletBalance(currency: string): Promise<number>;
 }
 
-export interface ProviderEvent {
-  id: string;
-  type: string;
-  data: Record<string, unknown>;
+export type CallbackHeaders = Record<string, string | string[] | undefined>;
+
+export type DisburseResult =
+  | { status: 'processing' | 'paid'; providerReference: string }
+  | { status: 'failed'; providerReference: string | null; reason: string };
+
+export interface VerifiedCallback {
+  /** The provider's unique event id (dedupe key with the provider name). */
+  eventId: string;
+  eventType: string;
+  /** Stored as received, for audit and reconciliation. */
+  payload: unknown;
+  event: ProviderCallback;
 }
+
+/** What a provider callback means for us, whatever the provider's own vocabulary. */
+export type ProviderCallback =
+  | {
+      kind: 'deposit';
+      currency: string;
+      amountMinor: number;
+      /** The mock names the player; real providers name the deposit channel. */
+      userId?: string;
+      channelReference?: string;
+    }
+  | { kind: 'withdrawal_paid'; withdrawalId: string; providerReference?: string }
+  | { kind: 'withdrawal_failed'; withdrawalId: string; reason: string }
+  /** Sprint 22: the provider returned a transfer's money to the platform wallet. */
+  | { kind: 'withdrawal_reversed'; withdrawalId: string; reason: string }
+  | { kind: 'ignored' };

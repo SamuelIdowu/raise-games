@@ -7,6 +7,9 @@ import { Button, Input, Banner } from '@/components/ui';
 import { ApiError, authApi, betaApi } from '@raise/api-client';
 import { normalizeNigerianPhone, phoneError } from '@raise/schemas';
 
+/** Email-code and Google sign-in (Clerk) appear only when the site is built with a Clerk key. */
+const CLERK_ENABLED = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY);
+
 const TURNSTILE_SITE_KEY = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY ?? '';
 
 interface TurnstileGlobal {
@@ -245,6 +248,28 @@ export default function PhoneEntryPage() {
           Send code
         </Button>
       </form>
+
+      {CLERK_ENABLED ? (
+        <div className="mt-6 space-y-4">
+          <div className="flex items-center gap-3 text-caption text-fg-subtle" aria-hidden="true">
+            <span className="h-px flex-1 bg-line" />
+            or
+            <span className="h-px flex-1 bg-line" />
+          </div>
+          <Button
+            type="button"
+            variant="secondary"
+            fullWidth
+            onClick={() => {
+              // A closed-beta code typed here carries over to the email step.
+              if (invite.trim()) sessionStorage.setItem('onboarding_invite', invite.trim());
+              router.push('/onboarding/email');
+            }}
+          >
+            Continue with email or Google
+          </Button>
+        </div>
+      ) : null}
 
       <p className="mt-6 text-center text-caption text-fg-muted">
         SMS rates may apply. Standard messaging rates apply.

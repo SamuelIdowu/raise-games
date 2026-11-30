@@ -24,6 +24,12 @@ export const NOTIFICATION_TYPES = [
   'friend_request',
   'friend_accepted',
   'new_direct_message',
+  // Sprint 19 (Stage 2 wallet; only sent while wallet_ui is on, since only then can money move).
+  'deposit_received',
+  'winnings_available',
+  'withdrawal_update',
+  // Sprint 20.
+  'kyc_result',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
@@ -43,6 +49,39 @@ interface CatalogEntry {
 }
 
 const name = (p: Params, key = 'opponent') => String(p[key] ?? 'Your opponent');
+
+/** Minor units → "₦1,500.00" (or "1,500.00 XAB" for other codes). Never floats in storage. */
+export function money(p: Params): string {
+  const minor = Number(p.amountMinor ?? 0);
+  const code = String(p.currency ?? 'NGN');
+  const major = (minor / 100).toLocaleString('en-NG', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  return code === 'NGN' ? `₦${major}` : `${major} ${code}`;
+}
+
+const WITHDRAWAL_COPY: Record<string, { title: string; body: string }> = {
+  review: {
+    title: 'Your withdrawal is being reviewed',
+    body: 'A moderator checks larger or flagged withdrawals. We will tell you when it moves.',
+  },
+  approved: { title: 'Your withdrawal is approved', body: 'It is on its way to your bank.' },
+  processing: { title: 'Your withdrawal is on its way', body: 'Your bank should show it soon.' },
+  paid: { title: 'Your withdrawal has been paid', body: 'Check your bank account.' },
+  failed: {
+    title: 'Your withdrawal did not go through',
+    body: 'The bank transfer failed. We will retry or return the money to your wallet.',
+  },
+  rejected: {
+    title: 'Your withdrawal was declined',
+    body: 'The money is back in your wallet. See the reason in your wallet.',
+  },
+  reversed: {
+    title: 'Your withdrawal was returned',
+    body: 'The money is back in your wallet.',
+  },
+};
 
 export const CATALOG: Record<NotificationType, CatalogEntry> = {
   challenge_received: {
@@ -178,6 +217,47 @@ export const CATALOG: Record<NotificationType, CatalogEntry> = {
     title: () => 'An action was taken on your account',
     body: (p) => String(p.summary ?? 'See your account for details.'),
     link: () => '/profile',
+  },
+  deposit_received: {
+    group: 'account',
+    defaults: { push: true, email: true },
+    critical: false,
+    icon: 'wallet',
+    title: (p) => `${money(p)} added to your wallet`,
+    body: () => 'Your deposit has arrived.',
+    link: () => '/wallet',
+  },
+  winnings_available: {
+    group: 'account',
+    defaults: { push: true, email: false },
+    critical: false,
+    icon: 'wallet',
+    title: (p) => `${money(p)} is ready to withdraw`,
+    body: () => 'The dispute window has closed on your winnings.',
+    link: () => '/wallet',
+  },
+  withdrawal_update: {
+    group: 'account',
+    defaults: { push: true, email: true },
+    // Money leaving the account: never muted, never switched off.
+    critical: true,
+    icon: 'wallet',
+    title: (p) => WITHDRAWAL_COPY[String(p.status)]?.title ?? 'Your withdrawal was updated',
+    body: (p) => WITHDRAWAL_COPY[String(p.status)]?.body ?? 'See your wallet for details.',
+    link: () => '/wallet',
+  },
+  kyc_result: {
+    group: 'account',
+    defaults: { push: true, email: true },
+    critical: true,
+    icon: 'shield',
+    title: (p) =>
+      p.outcome === 'verified' ? 'Your identity is verified' : 'We could not verify your identity',
+    body: (p) =>
+      p.outcome === 'verified'
+        ? 'Deposits, higher stakes and withdrawals are now open to you.'
+        : 'Check the details and try again from your wallet.',
+    link: () => '/wallet',
   },
 };
 

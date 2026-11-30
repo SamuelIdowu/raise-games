@@ -12,7 +12,11 @@ export interface OtpVerifyResponse {
 
 export interface MeResponse {
   id: string;
-  phone: string;
+  /** Masked. Null for players who signed up with email or Google. */
+  phone: string | null;
+  email: string | null;
+  /** How this player can sign in: phone + code, Clerk (email code or Google), or both. */
+  signInMethods: ('phone' | 'clerk')[];
   displayName: string | null;
   role: string;
   jurisdictionState: string | null;
@@ -45,6 +49,19 @@ export const authApi = {
       method: 'POST',
       body: JSON.stringify({ phone, code, inviteCode: inviteCode || undefined }),
     }),
+
+  /**
+   * Email-code or Google sign-in: exchanges a Clerk session token for the same RAISE tokens
+   * `verifyOtp` returns. `inviteCode` is needed for new accounts while the beta is invite-only.
+   */
+  clerkSignIn: (token: string, inviteCode?: string) =>
+    // No refresh-and-retry on 401: there is no session yet, and a refused sign-in must show
+    // its own message, not "Your session ended".
+    apiFetch<OtpVerifyResponse>(
+      '/auth/clerk',
+      { method: 'POST', body: JSON.stringify({ token, inviteCode: inviteCode || undefined }) },
+      false,
+    ),
 
   refresh: (refreshToken: string) =>
     apiFetch<OtpVerifyResponse>('/auth/refresh', {

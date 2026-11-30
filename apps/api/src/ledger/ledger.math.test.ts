@@ -7,10 +7,15 @@ import {
   feeFor,
   holdLegs,
   normalisePosting,
+  payoutLegs,
   refundLegs,
   releaseLegs,
   requestHash,
   reversalLegs,
+  winningsOf,
+  withdrawalPaidLegs,
+  withdrawalRequestLegs,
+  withdrawalReturnLegs,
 } from './ledger.math';
 
 /** mulberry32: small seeded PRNG so a failing fuzz run can be replayed exactly. */
@@ -105,11 +110,33 @@ describe('ledger rules', () => {
     ];
     const legs = releaseLegs(holds, 'a', 1000);
     expect(sum(legs)).toBe(0);
-    expect(legs.find((l) => l.account.type === 'user_available')!.amountMinor).toBe(90_000);
+    // Sprint 18: winnings wait in pending until the dispute window closes.
+    expect(legs.find((l) => l.account.type === 'user_pending')!.amountMinor).toBe(90_000);
+    expect(legs.some((l) => l.account.type === 'user_available')).toBe(false);
+    expect(winningsOf(holds, 1000)).toBe(90_000);
     expect(legs.find((l) => l.account.type === 'platform_fee')!.amountMinor).toBe(10_000);
     expect(feeFor(999, 1000)).toBe(99);
     expect(() => releaseLegs(holds, 'c', 0)).toThrow(/winner/);
     expect(() => feeFor(100, 10_001)).toThrow();
+  });
+
+  it('payout and withdrawal legs move money between the right buckets', () => {
+    const balances = new Map<string, number>([
+      ['user:a:pending', 900],
+      ['provider:mock:clearing', -900],
+    ]);
+    expect(applyPosting(balances, payoutLegs('a', 900))).toEqual({ ok: true });
+    expect(balances.get('user:a:available')).toBe(900);
+    expect(applyPosting(balances, withdrawalRequestLegs('a', 600))).toEqual({ ok: true });
+    expect(balances.get('user:a:withdrawing')).toBe(600);
+    expect(applyPosting(balances, withdrawalReturnLegs('a', 100))).toEqual({ ok: true });
+    expect(applyPosting(balances, withdrawalPaidLegs('a', 'mock', 500))).toEqual({ ok: true });
+    expect(balances.get('user:a:withdrawing')).toBe(0);
+    expect(balances.get('user:a:available')).toBe(400);
+    expect(balances.get('provider:mock:clearing')).toBe(-400);
+    // Nothing can be withdrawn or paid out twice.
+    expect(applyPosting(balances, withdrawalPaidLegs('a', 'mock', 1)).ok).toBe(false);
+    expect(applyPosting(balances, payoutLegs('a', 1)).ok).toBe(false);
   });
 
   it('a reversal undoes a posting exactly', () => {
@@ -156,13 +183,15 @@ describe('ledger invariants (property / fuzz)', () => {
           legs = releaseLegs(pair, pick(pair).userId, Math.floor(r() * 1500));
         } else if (op < 0.75 && openHolds.length >= 1) {
           legs = refundLegs(openHolds.splice(0, 1));
+        } else if (op < 0.79) {
+          // Sprint 18: winnings leave pending for available (often more than is pending).
+          legs = payoutLegs(pick(users), amount());
+        } else if (op < 0.84) {
+          legs = withdrawalRequestLegs(pick(users), amount());
         } else if (op < 0.88) {
           const u = pick(users);
           const amt = amount();
-          legs = [
-            { account: { type: 'user_available', owner: u }, amountMinor: -amt },
-            { account: { type: 'provider_clearing', owner: 'mock' }, amountMinor: amt },
-          ];
+          legs = r() < 0.5 ? withdrawalPaidLegs(u, 'mock', amt) : withdrawalReturnLegs(u, amt);
         } else {
           const target = live.filter((t) => !t.reversed);
           if (target.length === 0) continue;

@@ -48,7 +48,11 @@ describe('nextIdentityState (KYC result → identity tier)', () => {
     });
   });
 
-  it('records a failed age check', () => {
-    expect(nextIdentityState(phoneOnly, result({ ageVerified: false })).ageStatus).toBe('rejected');
+  it('a failed age check is recorded and never raises the tier (Sprint 20)', () => {
+    expect(nextIdentityState(phoneOnly, result({ ageVerified: false }))).toEqual({
+      tier: 'tier1_phone_verified',
+      kycStatus: 'rejected',
+      ageStatus: 'rejected',
+    });
   });
 });

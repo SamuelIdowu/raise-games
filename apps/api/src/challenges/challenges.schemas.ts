@@ -14,7 +14,17 @@ export const boardQuerySchema = z.object({
   cursor: z.string().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
   stakeBand: z.string().optional(),
+  /** Sprint 21: stake range in minor units (the client turns a band into a range). */
+  minStake: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  maxStake: z.coerce.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
 });
+
+/** Sprint 21: accepting a staked challenge across a 200+ rating gap needs a confirmation. */
+export const acceptBodySchema = z
+  .object({ confirmRatingGap: z.boolean().optional() })
+  .optional()
+  .default({});
+export type AcceptBody = z.infer<typeof acceptBodySchema>;
 
 export type BoardQuery = z.infer<typeof boardQuerySchema>;
 
