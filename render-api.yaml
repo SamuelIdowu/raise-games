@@ -15,7 +15,7 @@ services:
     dockerContext: .
     # The free plan has no pre-deploy step, so migrations run before boot. The advisory lock
     # makes a second, concurrent run wait.
-    dockerCommand: sh -c "node dist/db/migrate.js && exec node --require ./dist/instrument.js dist/main.js"
+    dockerCommand: node --require ./dist/instrument.js dist/start.js
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
