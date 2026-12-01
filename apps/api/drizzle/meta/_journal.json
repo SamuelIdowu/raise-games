@@ -225,6 +225,13 @@
       "when": 1796115836569,
       "tag": "0031_withdrawal_awaiting_authorization",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796136623316,
+      "tag": "0032_ledger_settlement_treasury",
+      "breakpoints": true
     }
   ]
 }

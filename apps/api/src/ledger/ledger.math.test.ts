@@ -3,7 +3,9 @@ import {
   type Leg,
   LedgerRuleError,
   accountRef,
+  allowsNegative,
   applyPosting,
+  depositLegs,
   feeFor,
   holdLegs,
   normalisePosting,
@@ -13,6 +15,8 @@ import {
   releaseLegs,
   requestHash,
   reversalLegs,
+  settlementLegs,
+  treasuryTransferLegs,
   winningsOf,
   withdrawalPaidLegs,
   withdrawalRequestLegs,
@@ -150,6 +154,43 @@ describe('ledger rules', () => {
     expect(balances.get('platform:provider_fees')).toBe(-3_500);
     expect(balances.get('provider:monnify:clearing')).toBe(-96_500); // provider holds 96,500
     expect([...balances.values()].reduce((a, b) => a + b, 0)).toBe(0);
+  });
+
+  it('settlement and treasury postings balance and move the right accounts', () => {
+    const bal = (legs: Leg[]) =>
+      Object.fromEntries(
+        normalisePosting(post(legs)).map((l) => [accountRef(l.account), l.amountMinor]),
+      );
+
+    expect(bal(depositLegs('monnify', 'u1', 1_000, 'provider_settlement'))).toEqual({
+      'provider:monnify:settlement': -1_000,
+      'user:u1:available': 1_000,
+    });
+    expect(bal(settlementLegs('monnify', 985, 'wallet'))).toEqual({
+      'provider:monnify:clearing': -985,
+      'provider:monnify:settlement': 985,
+    });
+    expect(bal(settlementLegs('monnify', 985, 'bank'))).toEqual({
+      'platform:treasury': -985,
+      'provider:monnify:settlement': 985,
+    });
+    // Top-up: the wallet holds more (clearing more negative); sweep: the reverse.
+    expect(bal(treasuryTransferLegs('monnify', 500, 'in'))).toEqual({
+      'platform:treasury': 500,
+      'provider:monnify:clearing': -500,
+    });
+    expect(bal(treasuryTransferLegs('monnify', 500, 'out'))).toEqual({
+      'platform:treasury': -500,
+      'provider:monnify:clearing': 500,
+    });
+    expect(bal(providerFeeLegs('monnify', 15, 'provider_settlement'))).toEqual({
+      'platform:provider_fees': -15,
+      'provider:monnify:settlement': 15,
+    });
+    // Every one of these accounts mirrors money outside the platform.
+    for (const t of ['provider_settlement', 'platform_treasury'] as const) {
+      expect(allowsNegative(t)).toBe(true);
+    }
   });
 
   it('a reversal undoes a posting exactly', () => {

@@ -228,7 +228,7 @@ export const ledgerAccounts = pgTable(
   {
     id: uuid('id').primaryKey(),
     accountRef: text('account_ref').notNull(),
-    /** 'user_available' | 'user_held' | 'user_pending' | 'user_withdrawing' | 'platform_fee' | 'provider_clearing' */
+    /** See `AccountType` in ledger/ledger.math.ts (checked by `ledger_accounts_type_ck`). */
     accountType: text('account_type').notNull(),
     /** Owning user for user_* accounts. */
     ownerId: uuid('owner_id').references(() => users.id),

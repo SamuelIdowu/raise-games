@@ -110,6 +110,25 @@ const disbursement = z.object({
   transactionDescription: z.string().max(500).optional(),
 });
 
+/** developers.monnify.com "Webhook Events": SETTLEMENT, with the amount net of fees. */
+const settlement = z.object({
+  amount,
+  settlementReference: z.string().min(1).max(200),
+  destinationAccountNumber: z.string().max(40).optional(),
+  transactions: z
+    .array(
+      z
+        .object({
+          currency: z
+            .string()
+            .regex(/^[A-Z]{3}$/)
+            .optional(),
+        })
+        .passthrough(),
+    )
+    .optional(),
+});
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface ParsedMonnifyEvent {
@@ -123,9 +142,30 @@ export interface ParsedMonnifyEvent {
  * (the caller answers 401). The event id is the event type plus Monnify's own reference,
  * so each distinct notification is stored once and a resend is a no-op.
  */
-export function parseMonnifyEvent(body: unknown, rawBody: string): ParsedMonnifyEvent {
+export function parseMonnifyEvent(
+  body: unknown,
+  rawBody: string,
+  /** The disbursement wallet: a settlement paid into it stays with Monnify. */
+  walletAccount?: string,
+): ParsedMonnifyEvent {
   const e = envelope.parse(body);
   switch (e.eventType) {
+    case 'SETTLEMENT': {
+      const d = settlement.parse(e.eventData);
+      // Assumed (not yet seen live): wallet settlement names the wallet's account number.
+      // A misread destination shows up as a reconciliation mismatch, never as lost money.
+      const toWallet = Boolean(walletAccount) && d.destinationAccountNumber === walletAccount;
+      return {
+        eventId: `${e.eventType}:${d.settlementReference}`,
+        eventType: e.eventType,
+        event: {
+          kind: 'settlement',
+          currency: d.transactions?.find((t) => t.currency)?.currency ?? 'NGN',
+          amountMinor: nairaToMinor(d.amount),
+          destination: toWallet ? 'wallet' : 'bank',
+        },
+      };
+    }
     case 'SUCCESSFUL_TRANSACTION': {
       const d = collection.parse(e.eventData);
       const eventId = `${e.eventType}:${d.transactionReference}`;

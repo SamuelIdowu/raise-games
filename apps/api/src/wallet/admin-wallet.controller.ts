@@ -77,6 +77,14 @@ const withdrawalLimitBody = z.object({
     .min(0)
     .max(24 * 30),
 });
+const walletTransferBody = z.object({
+  provider: z.string().regex(/^[a-z0-9_-]{1,40}$/),
+  currency,
+  direction: z.enum(['in', 'out']),
+  amountMinor: minor.min(1),
+  bankReference: z.string().trim().min(4).max(100),
+  note: z.string().trim().min(5).max(500),
+});
 const assignBody = z.object({
   userId: z.uuid(),
   note: z.string().trim().min(5).max(500),
@@ -242,6 +250,20 @@ export class AdminWalletController {
   reconciliationReport(@CurrentUser() me: AuthedUser) {
     assertAdmin(me);
     return this.reconciliation.reconcile();
+  }
+
+  /**
+   * Record money moved between the platform's bank and a provider wallet by hand (a
+   * top-up, or a sweep out), so reconciliation's wallet check stays true.
+   */
+  @Post('wallet-transfers')
+  @HttpCode(200)
+  @StepUp()
+  recordWalletTransfer(
+    @CurrentUser() me: AuthedUser,
+    @Body(new ZodValidationPipe(walletTransferBody)) b: z.infer<typeof walletTransferBody>,
+  ) {
+    return this.money.recordWalletTransfer(me, b);
   }
 
   @Get('unmatched-deposits')

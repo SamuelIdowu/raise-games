@@ -105,9 +105,33 @@ describe('Monnify webhook events', () => {
     ).toEqual({ kind: 'ignored' });
   });
 
+  it('a settlement moves collections to the wallet or the bank, by destination account', () => {
+    const body = (destinationAccountNumber: string) => ({
+      eventType: 'SETTLEMENT',
+      eventData: {
+        amount: '1199.00',
+        settlementReference: 'LB8HG1PNZT4ATJGZXQBY',
+        destinationAccountNumber,
+        transactions: [{ currency: 'NGN', amountPaid: '1234.00' }],
+      },
+    });
+    const toWallet = parseMonnifyEvent(body('9876543210'), '{}', '9876543210');
+    expect(toWallet).toEqual({
+      eventId: 'SETTLEMENT:LB8HG1PNZT4ATJGZXQBY',
+      eventType: 'SETTLEMENT',
+      event: { kind: 'settlement', currency: 'NGN', amountMinor: 119_900, destination: 'wallet' },
+    });
+    expect(parseMonnifyEvent(body('6000000249'), '{}', '9876543210').event).toMatchObject({
+      destination: 'bank',
+    });
+    expect(() =>
+      parse({ eventType: 'SETTLEMENT', eventData: { settlementReference: 'S1' } }),
+    ).toThrow();
+  });
+
   it('other events are stored once each and ignored; malformed bodies throw', () => {
-    const a = parse({ eventType: 'SETTLEMENT', eventData: { settlementReference: 'S1' } });
-    const b = parse({ eventType: 'SETTLEMENT', eventData: { settlementReference: 'S2' } });
+    const a = parse({ eventType: 'REFUND_COMPLETION', eventData: { refundReference: 'R1' } });
+    const b = parse({ eventType: 'REFUND_COMPLETION', eventData: { refundReference: 'R2' } });
     expect(a.event).toEqual({ kind: 'ignored' });
     expect(a.eventId).not.toBe(b.eventId);
     expect(() => parse({ eventData: {} })).toThrow();
