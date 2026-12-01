@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { and, desc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
@@ -27,7 +28,7 @@ import { open, seal, secretBoxKey } from '../shared/secret-box';
 import { ACTIVE_DISPUTE_STATUSES } from './payouts.service';
 import { ProviderRegistry } from './provider.registry';
 import { INSUFFICIENT_BALANCE } from './wallet-errors';
-import type { ProviderCallback } from './wallet-provider.port';
+import type { DisburseResult, ProviderCallback } from './wallet-provider.port';
 import {
   COUNTED_WITHDRAWAL_STATUSES,
   OPEN_WITHDRAWAL_STATUSES,
@@ -417,30 +418,50 @@ export class WithdrawalsService {
         .where(eq(schema.withdrawals.id, w.id))
         .for('update');
       if (!row || row.status !== 'processing') return; // a callback got there first
-      if (result.status === 'failed') {
-        await this.move(tx, row, 'failed', null, {
-          failureReason: result.reason,
-          providerReference: result.providerReference,
-        });
-      } else if (result.status === 'paid') {
-        await this.markPaid(
-          tx,
-          row,
-          { type: 'withdrawal', id: row.id },
-          result.providerReference,
-          result.feeMinor,
-        );
-      } else {
-        await tx
-          .update(schema.withdrawals)
-          .set({
-            providerReference: result.providerReference,
-            ...(result.feeMinor !== undefined ? { providerFeeMinor: result.feeMinor } : {}),
-            updatedAt: new Date(),
-          })
-          .where(eq(schema.withdrawals.id, row.id));
-      }
+      await this.applyDisburseResult(tx, row, result);
     });
+  }
+
+  /** What the provider said about a transfer in processing: paid, failed, or still going. */
+  private async applyDisburseResult(tx: Tx, row: WithdrawalRow, result: DisburseResult) {
+    if (result.status === 'failed') {
+      await this.move(tx, row, 'failed', null, {
+        failureReason: result.reason,
+        providerReference: result.providerReference ?? row.providerReference,
+      });
+    } else if (result.status === 'paid') {
+      await this.markPaid(
+        tx,
+        row,
+        { type: 'withdrawal', id: row.id },
+        result.providerReference,
+        result.feeMinor,
+      );
+    } else {
+      const awaiting = result.awaitingAuthorization ?? false;
+      const unchanged =
+        result.providerReference === row.providerReference &&
+        awaiting === row.awaitingAuthorization &&
+        (result.feeMinor === undefined || result.feeMinor === row.providerFeeMinor);
+      // The status sweep picks rows by updatedAt; do not push them back for nothing.
+      if (unchanged) return;
+      await tx
+        .update(schema.withdrawals)
+        .set({
+          providerReference: result.providerReference,
+          ...(result.feeMinor !== undefined ? { providerFeeMinor: result.feeMinor } : {}),
+          awaitingAuthorization: awaiting,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.withdrawals.id, row.id));
+      if (awaiting && !row.awaitingAuthorization) {
+        // Ops alert: the transfer is held for a code; an admin must enter it.
+        this.logger.warn(
+          { event: 'withdrawal.awaiting_authorization', withdrawalId: row.id },
+          'provider holds this withdrawal for its one-time code',
+        );
+      }
+    }
   }
 
   /** Sweep for approved withdrawals nobody sent (a crash between approve and dispatch). */
@@ -556,8 +577,8 @@ export class WithdrawalsService {
         );
         continue;
       }
-      if (result.status !== 'paid' && result.status !== 'failed') continue;
-      const final = result;
+      if (result.status === 'unknown') continue;
+      const known = result;
       await db.transaction(async (tx) => {
         const [w] = await tx
           .select()
@@ -565,18 +586,9 @@ export class WithdrawalsService {
           .where(eq(schema.withdrawals.id, r.id))
           .for('update');
         if (!w || w.status !== 'processing') return;
-        if (final.status === 'paid') {
-          await this.markPaid(
-            tx,
-            w,
-            { type: 'withdrawal', id: w.id },
-            final.providerReference,
-            final.feeMinor,
-          );
-        } else if (final.status === 'failed') {
-          await this.move(tx, w, 'failed', null, { failureReason: final.reason });
-        }
-        settled++;
+        // Still in progress: record whether it waits for a code, so admins see it.
+        await this.applyDisburseResult(tx, w, known);
+        if (known.status !== 'processing') settled++;
       });
     }
     return settled;
@@ -700,12 +712,79 @@ export class WithdrawalsService {
     return (await this.dtoById(withdrawalId))!;
   }
 
+  /**
+   * Two-factor approval: an admin enters the one-time code the provider emailed for a
+   * transfer it holds. Nobody authorizes their own withdrawal. A refused code changes
+   * nothing (400; try again or resend). No answer leaves the withdrawal in processing for
+   * the status sweep, since the code may have been accepted.
+   */
+  async authorize(me: AuthedUser, withdrawalId: string, code: string): Promise<WithdrawalDto> {
+    assertAdmin(me);
+    const w = await this.awaitingCode(me, withdrawalId);
+    let result: DisburseResult;
+    try {
+      result = await this.providers.byName(w.provider).authorizeDisbursement(w.id, code);
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      this.logger.error(
+        { event: 'withdrawal.authorize_error', withdrawalId },
+        `authorize ${withdrawalId} failed: ${(error as Error).message}`,
+      );
+      throw new ServiceUnavailableException(
+        'No answer from the payment provider. The code may have gone through; the transfer is checked again automatically.',
+      );
+    }
+    await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(schema.withdrawals)
+        .where(eq(schema.withdrawals.id, withdrawalId))
+        .for('update');
+      if (!row || row.status !== 'processing') return; // a callback got there first
+      await audit(tx, me.sub, 'withdrawal.authorized', 'withdrawal', row.id, null, {
+        providerStatus: result.status,
+      });
+      // Accepted: the transfer no longer waits for a code, whatever the provider reports.
+      await this.applyDisburseResult(
+        tx,
+        row,
+        result.status === 'processing' ? { ...result, awaitingAuthorization: false } : result,
+      );
+    });
+    return (await this.dtoById(withdrawalId))!;
+  }
+
+  /** Ask the provider to email the transfer's one-time code again. */
+  async resendCode(me: AuthedUser, withdrawalId: string): Promise<void> {
+    assertAdmin(me);
+    const w = await this.awaitingCode(me, withdrawalId);
+    await this.providers.byName(w.provider).resendDisbursementCode(w.id);
+    await audit(db, me.sub, 'withdrawal.code_resent', 'withdrawal', w.id, null, null);
+  }
+
+  private async awaitingCode(me: AuthedUser, withdrawalId: string): Promise<WithdrawalRow> {
+    const [w] = await db
+      .select()
+      .from(schema.withdrawals)
+      .where(eq(schema.withdrawals.id, withdrawalId));
+    if (!w) throw new NotFoundException();
+    if (w.userId === me.sub) {
+      throw new ForbiddenException('You cannot authorize your own withdrawal.');
+    }
+    if (w.status !== 'processing' || !w.awaitingAuthorization) {
+      throw new ConflictException('This withdrawal is not waiting for a code.');
+    }
+    return w;
+  }
+
   /** Admin queue, oldest first within a status (first come, first served). */
   async queue(
     me: AuthedUser,
     opts: { status: WithdrawalStatus; cursor?: string; limit: number },
   ): Promise<{
-    items: Array<WithdrawalDto & { userId: string; reviewReasons: string[] }>;
+    items: Array<
+      WithdrawalDto & { userId: string; reviewReasons: string[]; awaitingAuthorization: boolean }
+    >;
     nextCursor: string | null;
   }> {
     assertAdmin(me);
@@ -732,6 +811,7 @@ export class WithdrawalsService {
         ...toWithdrawalDto(r.w, r.d),
         userId: r.w.userId,
         reviewReasons: reasonsOf(r.w),
+        awaitingAuthorization: r.w.awaitingAuthorization,
       })),
       nextCursor: rows.length > opts.limit && last ? encodeCursor({ id: last.w.id }) : null,
     };
@@ -772,6 +852,7 @@ export class WithdrawalsService {
       decisionNote: r.w.decisionNote,
       attempts: r.w.attempts,
       providerReference: r.w.providerReference,
+      awaitingAuthorization: r.w.awaitingAuthorization,
       player: {
         id: r.u.id,
         displayName: r.u.displayName,
@@ -838,6 +919,8 @@ export class WithdrawalsService {
         ...extra,
         status: to,
         ...(actorId ? { decidedById: actorId } : {}),
+        // Only a transfer in processing can wait for the provider's one-time code.
+        ...(to !== 'processing' ? { awaitingAuthorization: false } : {}),
         updatedAt: new Date(),
       })
       .where(eq(schema.withdrawals.id, w.id));
@@ -1025,7 +1108,7 @@ function fingerprintOf(bankCode: string, accountNumber: string): string {
 }
 
 async function audit(
-  tx: Tx,
+  tx: Tx | typeof db,
   actorId: string | null,
   action: string,
   objectType: string,

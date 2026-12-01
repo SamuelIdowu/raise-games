@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { CurrentUser } from '../auth/current-user.decorator';
 import { JwtAuthGuard, type AuthedUser } from '../auth/jwt-auth.guard';
 import { StaffMfaGuard, StepUp } from '../moderation/mfa';
+import { enforceRateLimit } from '../shared/rate-limit';
 import { ZodValidationPipe } from '../shared/zod-validation.pipe';
 import { MoneyAdminService } from './money-admin.service';
 import { ReconciliationService } from './reconciliation.service';
@@ -34,6 +35,12 @@ const queueQ = z.object({
 });
 const noteBody = z.object({ note: z.string().trim().max(500).optional() });
 const reasonBody = z.object({ reason: z.string().trim().min(5).max(500) });
+const codeBody = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{4,8}$/, 'Enter the code from the email'),
+});
 
 const feeScheduleBody = z.object({
   currency,
@@ -138,6 +145,30 @@ export class AdminWalletController {
   @HttpCode(200)
   retry(@CurrentUser() me: AuthedUser, @Param(new ZodValidationPipe(idParam)) p: IdParam) {
     return this.withdrawals.retry(me, p.id);
+  }
+
+  /** Two-factor approval: the one-time code the provider emailed for a held transfer. */
+  @Post('withdrawals/:id/authorize')
+  @HttpCode(200)
+  @StepUp()
+  async authorize(
+    @CurrentUser() me: AuthedUser,
+    @Param(new ZodValidationPipe(idParam)) p: IdParam,
+    @Body(new ZodValidationPipe(codeBody)) b: z.infer<typeof codeBody>,
+  ) {
+    // Guessing a code is cheap; the provider also locks after failures.
+    await enforceRateLimit(`rl:admin:withdrawal-authorize:${p.id}`, 5, 15 * 60_000);
+    return this.withdrawals.authorize(me, p.id, b.code);
+  }
+
+  @Post('withdrawals/:id/resend-code')
+  @HttpCode(204)
+  async resendCode(
+    @CurrentUser() me: AuthedUser,
+    @Param(new ZodValidationPipe(idParam)) p: IdParam,
+  ) {
+    await enforceRateLimit(`rl:admin:withdrawal-resend:${p.id}`, 3, 15 * 60_000);
+    await this.withdrawals.resendCode(me, p.id);
   }
 
   @Post('withdrawals/:id/give-up')

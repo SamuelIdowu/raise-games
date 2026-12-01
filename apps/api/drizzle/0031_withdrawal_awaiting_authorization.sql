@@ -1,0 +1,1 @@
+ALTER TABLE "withdrawals" ADD COLUMN "awaiting_authorization" boolean DEFAULT false NOT NULL;

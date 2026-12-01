@@ -218,6 +218,13 @@
       "when": 1796114319519,
       "tag": "0030_seed_wallet_ui_flag",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796115836569,
+      "tag": "0031_withdrawal_awaiting_authorization",
+      "breakpoints": true
     }
   ]
 }

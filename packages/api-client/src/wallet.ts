@@ -69,6 +69,8 @@ export interface Withdrawal {
 export interface AdminWithdrawalRow extends Withdrawal {
   userId: string;
   reviewReasons: string[];
+  /** The provider holds the transfer until an admin enters its emailed code. */
+  awaitingAuthorization: boolean;
 }
 
 export interface WithdrawalLimitRule {
@@ -95,6 +97,8 @@ export interface AdminWithdrawalDetail extends Withdrawal {
   decisionNote: string | null;
   attempts: number;
   providerReference: string | null;
+  /** The provider holds the transfer until an admin enters its emailed code. */
+  awaitingAuthorization: boolean;
   player: {
     id: string;
     displayName: string | null;
@@ -225,6 +229,10 @@ export const adminWalletApi = {
   retry: (id: string) => send<Withdrawal>('POST', `/admin/wallet/withdrawals/${id}/retry`),
   giveUp: (id: string, reason: string) =>
     send<Withdrawal>('POST', `/admin/wallet/withdrawals/${id}/give-up`, { reason }),
+  /** Two-factor approval: the code the payment provider emailed for a held transfer. */
+  authorize: (id: string, code: string) =>
+    send<Withdrawal>('POST', `/admin/wallet/withdrawals/${id}/authorize`, { code }),
+  resendCode: (id: string) => send<void>('POST', `/admin/wallet/withdrawals/${id}/resend-code`),
 
   feeSchedules: () => apiFetch<FeeSchedule[]>('/admin/wallet/fee-schedules'),
   createFeeSchedule: (body: {
