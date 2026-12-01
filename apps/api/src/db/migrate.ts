@@ -19,7 +19,8 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 
 const MIGRATION_LOCK = 724_001; // arbitrary, unique to this job
 
-async function main() {
+/** Applies pending migrations. Used by this file's CLI and by `start.ts` (free-plan hosts). */
+export async function runMigrations(): Promise<void> {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error('DATABASE_URL is required');
   // dist/db/migrate.js and src/db/migrate.ts both sit two levels below apps/api.
@@ -38,7 +39,10 @@ async function main() {
   }
 }
 
-main().catch((error: unknown) => {
-  console.error('migration failed:', error);
-  process.exit(1);
-});
+// `node dist/db/migrate.js`: run and exit. Imported (by start.ts), it only exports.
+if (require.main === module) {
+  runMigrations().catch((error: unknown) => {
+    console.error('migration failed:', error);
+    process.exit(1);
+  });
+}
