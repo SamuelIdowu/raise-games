@@ -29,7 +29,10 @@ export default function StatusPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const apiBase = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
+    const apiBase = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001').replace(
+      /\/+$/,
+      '',
+    );
 
     async function fetchHealth() {
       try {

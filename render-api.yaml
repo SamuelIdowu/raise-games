@@ -14,8 +14,9 @@ services:
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
     # The free plan has no pre-deploy step, so migrations run before boot. The advisory lock
-    # makes a second, concurrent run wait.
-    dockerCommand: sh -c "node dist/db/migrate.js && exec node --require ./dist/instrument.js dist/main.js"
+    # makes a second, concurrent run wait. The seed then syncs the game list from
+    # packages/game-configs/games.json (upserts only), so a new database has games to play.
+    dockerCommand: sh -c "node dist/db/migrate.js && node dist/db/seed.js && exec node --require ./dist/instrument.js dist/main.js"
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV
