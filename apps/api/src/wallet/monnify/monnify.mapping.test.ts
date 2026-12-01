@@ -131,4 +131,16 @@ describe('Monnify transfer status', () => {
     expect(mapTransferStatus('PENDING_AUTHORIZATION', 'r').status).toBe('processing');
     expect(mapTransferStatus(undefined, 'r').status).toBe('processing');
   });
+
+  it('marks transfers Monnify holds for a one-time code', () => {
+    expect(mapTransferStatus('PENDING_AUTHORIZATION', 'r')).toEqual({
+      status: 'processing',
+      providerReference: 'r',
+      awaitingAuthorization: true,
+    });
+    expect(mapTransferStatus('OTP_EMAIL_DISPATCH_FAILED', 'r')).toMatchObject({
+      awaitingAuthorization: true,
+    });
+    expect(mapTransferStatus('PENDING', 'r')).not.toHaveProperty('awaitingAuthorization');
+  });
 });

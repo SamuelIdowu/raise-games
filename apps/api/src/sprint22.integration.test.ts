@@ -209,6 +209,62 @@ describe('Sprint 22 - provider status, reversals and reconciliation', () => {
     expect(await ledger.balance({ type: 'user_withdrawing', owner: u }, CUR)).toBe(10_000);
   });
 
+  it('a transfer held for a one-time code waits for an admin to enter it', async () => {
+    const u = await user();
+    const adminId = await user('admin');
+    const admin = { sub: adminId, sid: 's', role: 'admin' } as AuthedUser;
+    await webhook('deposit.succeeded', { userId: u, currency: CUR, amountMinor: 10_000 });
+    const d = await readyAccount(u);
+
+    mockProviderControls.requireAuthorizationNext('123456');
+    const w = await withdraw(u, d.id, 4_000);
+    expect(w.status).toBe('processing');
+    const held = await withdrawals.detail(admin, w.id);
+    expect(held.awaitingAuthorization).toBe(true);
+
+    // Nobody authorizes their own withdrawal; a wrong code changes nothing.
+    await expect(
+      withdrawals.authorize({ sub: u, sid: 's', role: 'admin' } as AuthedUser, w.id, '123456'),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(withdrawals.authorize(admin, w.id, '000000')).rejects.toMatchObject({
+      status: 400,
+    });
+    expect((await withdrawals.detail(admin, w.id)).awaitingAuthorization).toBe(true);
+    await withdrawals.resendCode(admin, w.id);
+
+    const done = await withdrawals.authorize(admin, w.id, '123456');
+    expect(done.status).toBe('processing');
+    expect((await withdrawals.detail(admin, w.id)).awaitingAuthorization).toBe(false);
+    await expect(withdrawals.authorize(admin, w.id, '123456')).rejects.toMatchObject({
+      status: 409,
+    });
+
+    await webhook('withdrawal.paid', { withdrawalId: w.id });
+    expect((await withdrawals.detail(admin, w.id)).status).toBe('paid');
+    expect(await avail(u)).toBe(6_000);
+  });
+
+  it('the status sweep flags transfers the provider holds for a code', async () => {
+    const u = await user();
+    const adminId = await user('admin');
+    const admin = { sub: adminId, sid: 's', role: 'admin' } as AuthedUser;
+    await webhook('deposit.succeeded', { userId: u, currency: CUR, amountMinor: 10_000 });
+    const d = await readyAccount(u);
+    const w = await withdraw(u, d.id, 3_000);
+    mockProviderControls.setTransferStatus(w.id, {
+      status: 'processing',
+      providerReference: `mock-${w.id}`,
+      awaitingAuthorization: true,
+    });
+    await db
+      .update(schema.withdrawals)
+      .set({ updatedAt: new Date(Date.now() - 2 * 3_600_000) })
+      .where(eq(schema.withdrawals.id, w.id));
+    await withdrawals.reconcileProcessing(30 * 60_000);
+    const row = await withdrawals.detail(admin, w.id);
+    expect(row).toMatchObject({ status: 'processing', awaitingAuthorization: true });
+  });
+
   it('reconciliation compares each provider balance with its clearing account', async () => {
     const issues = (await reconciliation.providerBalances()).filter(
       (i) => 'currency' in i && i.currency === CUR,

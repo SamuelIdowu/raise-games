@@ -9,7 +9,7 @@ import { AdminHeader, LoadState, fmt, useAdminData, useStepUp } from '@/features
 import { formatMinor } from '@/lib/money';
 import { WithdrawalStatusChip } from '../withdrawal-kit';
 
-type Dialog = null | 'approve' | 'reject' | 'give-up';
+type Dialog = null | 'approve' | 'reject' | 'give-up' | 'authorize';
 
 /**
  * Sprint 19: one withdrawal with the ADR 0006 review checklist (identity, name match,
@@ -67,6 +67,18 @@ export function WithdrawalDetailClient() {
             </Button>
           </>
         ) : null}
+        {w.status === 'processing' && w.awaitingAuthorization ? (
+          <>
+            <Button onClick={() => setDialog('authorize')}>Enter code</Button>
+            <Button
+              variant="secondary"
+              loading={busy}
+              onClick={() => void run(() => adminWalletApi.resendCode(w.id), 'Code sent again')}
+            >
+              Resend code
+            </Button>
+          </>
+        ) : null}
         {w.status === 'failed' ? (
           <>
             <Button
@@ -103,6 +115,12 @@ export function WithdrawalDetailClient() {
             : w.approvedById
               ? 'First approval given. A different admin must approve again.'
               : 'This amount needs two different admins to approve.'}
+        </Banner>
+      ) : null}
+      {w.status === 'processing' && w.awaitingAuthorization ? (
+        <Banner variant="needs-action">
+          The payment provider is holding this transfer until someone enters the one-time code it
+          emailed to the merchant account. Nothing is sent until then.
         </Banner>
       ) : null}
       {w.failureReason ? (
@@ -230,6 +248,36 @@ export function WithdrawalDetailClient() {
           label="Note (optional)"
           value={text}
           maxLength={500}
+          onChange={(e) => setText(e.target.value)}
+        />
+      </Sheet>
+
+      <Sheet
+        open={dialog === 'authorize'}
+        onClose={() => setDialog(null)}
+        title="Authorize transfer"
+        footer={
+          <Button
+            loading={busy}
+            disabled={!/^\d{4,8}$/.test(text.trim())}
+            onClick={() =>
+              void run(() => adminWalletApi.authorize(w.id, text.trim()), 'Transfer authorized')
+            }
+          >
+            Send {formatMinor(w.amountMinor, w.currency)}
+          </Button>
+        }
+      >
+        <p className="text-body-sm text-fg-muted">
+          Enter the code the payment provider emailed for this transfer. The money is sent to the
+          bank account once the code is accepted.
+        </p>
+        <Input
+          label="Code from the email"
+          value={text}
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          maxLength={8}
           onChange={(e) => setText(e.target.value)}
         />
       </Sheet>

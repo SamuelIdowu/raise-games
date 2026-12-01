@@ -243,6 +243,51 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
     }
   }
 
+  /**
+   * Two-factor approval: submit the one-time code Monnify emailed for this transfer. Monnify
+   * refusing (wrong or expired code) is a 400 and nothing moved, so the admin can try again;
+   * no answer is an unknown outcome, thrown as a plain Error for the status sweep to settle.
+   */
+  async authorizeDisbursement(reference: string, code: string): Promise<DisburseResult> {
+    let body: unknown;
+    try {
+      body = await this.client.call('POST', MONNIFY_PATHS.authorizeDisbursement, {
+        reference,
+        authorizationCode: code,
+      });
+    } catch (error) {
+      if (error instanceof MonnifyRejection && error.httpStatus < 500) {
+        throw new BadRequestException(`Monnify did not accept the code: ${error.message}`);
+      }
+      throw error;
+    }
+    const r = z
+      .object({
+        status: z.string().optional(),
+        transactionReference: z.string().optional(),
+        transactionDescription: z.string().optional(),
+        totalFee: z.union([z.number(), z.string()]).optional(),
+      })
+      .parse(body ?? {});
+    return mapTransferStatus(
+      r.status,
+      r.transactionReference ?? reference,
+      r.transactionDescription,
+      r.totalFee,
+    );
+  }
+
+  async resendDisbursementCode(reference: string): Promise<void> {
+    try {
+      await this.client.call('POST', MONNIFY_PATHS.resendDisbursementCode, { reference });
+    } catch (error) {
+      if (error instanceof MonnifyRejection && error.httpStatus < 500) {
+        throw new BadRequestException(`Monnify could not resend the code: ${error.message}`);
+      }
+      throw error;
+    }
+  }
+
   async listBanks(): Promise<Array<{ code: string; name: string }>> {
     if (this.banks && Date.now() - this.banks.at < BANKS_TTL_MS) return this.banks.list;
     const list = z

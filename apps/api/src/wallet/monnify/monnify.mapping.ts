@@ -32,6 +32,9 @@ export const MONNIFY_PATHS = {
   validateAccount: (accountNumber: string, bankCode: string) =>
     `/api/v2/disbursements/account/validate?accountNumber=${encodeURIComponent(accountNumber)}&bankCode=${encodeURIComponent(bankCode)}`,
   disburse: '/api/v2/disbursements/single',
+  /** Two-factor approval (developers.monnify.com, "Authorize Single Transfer"). */
+  authorizeDisbursement: '/api/v2/disbursements/single/validate-otp',
+  resendDisbursementCode: '/api/v2/disbursements/single/resend-otp',
   disbursementSummary: (ref: string) =>
     `/api/v2/disbursements/single/summary?reference=${encodeURIComponent(ref)}`,
   banks: '/api/v1/banks',
@@ -183,7 +186,16 @@ export function parseMonnifyEvent(body: unknown, rawBody: string): ParsedMonnify
 
 // ---------------------------------------------------------------- disbursement status
 
-/** Monnify transfer status → ours. SUCCESS/COMPLETED: credited; FAILED/REVERSED: not. */
+/**
+ * Statuses Monnify uses for a transfer held for its one-time code (two-factor approval on
+ * the disbursement wallet). OTP_EMAIL_DISPATCH_FAILED: the code email did not go out.
+ */
+const AWAITING_AUTHORIZATION = new Set(['PENDING_AUTHORIZATION', 'OTP_EMAIL_DISPATCH_FAILED']);
+
+/**
+ * Monnify transfer status → ours. SUCCESS/COMPLETED: credited; FAILED/REVERSED: not;
+ * PENDING_AUTHORIZATION: in progress, but nothing moves until an admin enters the code.
+ */
 export function mapTransferStatus(
   status: string | undefined,
   providerReference: string,
@@ -198,7 +210,12 @@ export function mapTransferStatus(
   if (s === 'FAILED' || s === 'REVERSED' || s === 'EXPIRED') {
     return { status: 'failed', providerReference, reason: reason ?? `Transfer ${s.toLowerCase()}` };
   }
-  return { status: 'processing', providerReference, ...withFee };
+  return {
+    status: 'processing',
+    providerReference,
+    ...withFee,
+    ...(AWAITING_AUTHORIZATION.has(s) ? { awaitingAuthorization: true } : {}),
+  };
 }
 
 /** Monnify's response wrapper. */
