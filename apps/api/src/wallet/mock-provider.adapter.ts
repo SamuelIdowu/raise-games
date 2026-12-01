@@ -53,6 +53,19 @@ export class MockProviderAdapter extends LedgerBackedAdapter implements WalletPr
     } catch {
       throw new UnauthorizedException('Malformed webhook body');
     }
+    // A real provider's status lookup agrees with the callbacks it sent; so does the mock's.
+    if (event.kind === 'withdrawal_paid') {
+      mockTransfers.set(event.withdrawalId, {
+        status: 'paid',
+        providerReference: event.providerReference ?? `mock-${event.withdrawalId}`,
+      });
+    } else if (event.kind === 'withdrawal_failed') {
+      mockTransfers.set(event.withdrawalId, {
+        status: 'failed',
+        providerReference: null,
+        reason: event.reason,
+      });
+    }
     return { eventId: parsed.id, eventType: parsed.type, payload: parsed, event };
   }
 

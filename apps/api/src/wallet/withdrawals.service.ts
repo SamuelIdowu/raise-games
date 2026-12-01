@@ -638,11 +638,59 @@ export class WithdrawalsService {
     return (await this.dtoById(withdrawalId))!;
   }
 
-  /** failed → reversed: stop trying and give the money back. */
+  /**
+   * failed → reversed: stop trying and give the money back. The provider is asked first: a
+   * transfer it reports as paid is booked as paid (a late success would otherwise pay the
+   * player twice), and one it still shows in progress, or cannot answer about, is refused.
+   */
   async giveUp(me: AuthedUser, withdrawalId: string, reason: string): Promise<WithdrawalDto> {
     assertAdmin(me);
+    const [pre] = await db
+      .select({ status: schema.withdrawals.status, provider: schema.withdrawals.provider })
+      .from(schema.withdrawals)
+      .where(eq(schema.withdrawals.id, withdrawalId));
+    if (!pre) throw new NotFoundException();
+    if (pre.status !== 'failed') {
+      throw new ConflictException(`This withdrawal is ${pre.status}, not failed.`);
+    }
+
+    // Network call outside the transaction, like every provider call.
+    let outcome: Awaited<ReturnType<ReturnType<ProviderRegistry['byName']>['disbursementStatus']>>;
+    try {
+      outcome = await this.providers.byName(pre.provider).disbursementStatus(withdrawalId);
+    } catch (error) {
+      this.logger.error(
+        { event: 'withdrawal.status_error', withdrawalId },
+        `status lookup before give-up failed: ${(error as Error).message}`,
+      );
+      throw new ConflictException(
+        'We could not confirm with the payment provider that this transfer failed. Try again later.',
+      );
+    }
+    if (outcome.status === 'processing') {
+      throw new ConflictException(
+        'The payment provider still shows this transfer in progress. Wait for it to finish.',
+      );
+    }
+
     await db.transaction(async (tx) => {
       const w = await this.lockForDecision(tx, me, withdrawalId, 'failed');
+      if (outcome.status === 'paid') {
+        // The money did leave: book it, never return it as well.
+        this.logger.warn(
+          { event: 'withdrawal.paid_before_give_up', withdrawalId },
+          'provider reports a failed withdrawal as paid; booked as paid instead of returned',
+        );
+        await this.markPaid(
+          tx,
+          w,
+          { type: 'withdrawal', id: w.id },
+          outcome.providerReference,
+          outcome.feeMinor,
+        );
+        return;
+      }
+      // 'failed', or 'unknown' (the provider never received it): safe to return.
       const txn = await this.returnFunds(tx, w);
       await this.move(tx, w, 'reversed', me.sub, {
         decisionNote: reason,
