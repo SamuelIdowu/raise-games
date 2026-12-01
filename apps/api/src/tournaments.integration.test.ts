@@ -21,7 +21,6 @@ import { ChallengesService } from './challenges/challenges.service';
 import { db, schema } from './db/client';
 import { LedgerService } from './ledger/ledger.service';
 import type { OutboxEvent } from './realtime/outbox-relay';
-import { OrganizersService } from './tournaments/organizers.service';
 import { TournamentMoneyService } from './tournaments/tournament-money.service';
 import { TournamentsService } from './tournaments/tournaments.service';
 import type { CreateTournamentRequest } from './tournaments/tournaments.schemas';
@@ -38,7 +37,6 @@ describe('Stage 3 - tournaments', () => {
   let moduleRef: TestingModule;
   let tournaments: TournamentsService;
   let money: TournamentMoneyService;
-  let organizers: OrganizersService;
   let challenges: ChallengesService;
   let wallet: WalletService;
   let ledger: LedgerService;
@@ -210,7 +208,6 @@ describe('Stage 3 - tournaments', () => {
     await moduleRef.init();
     tournaments = moduleRef.get(TournamentsService);
     money = moduleRef.get(TournamentMoneyService);
-    organizers = moduleRef.get(OrganizersService);
     challenges = moduleRef.get(ChallengesService);
     wallet = moduleRef.get(WalletService);
     ledger = moduleRef.get(LedgerService);
@@ -421,16 +418,36 @@ describe('Stage 3 - tournaments', () => {
     ).toEqual([]);
   });
 
-  it('player-hosted events need an approved organizer and staff review', async () => {
+  it('any player can host while player hosting is on; their events go to staff review', async () => {
     const admin = authed(await user('t_admin2', 1000, 'admin'), 'admin');
     const host = authed(await user('t_host', 1000));
-    await expect(tournaments.create(host, draft())).rejects.toMatchObject({
-      response: { code: 'not_organizer' },
-    });
-    const app = await organizers.apply(host.sub, 'I run weekly eFootball nights for my campus.');
-    expect(app.status).toBe('pending');
-    await organizers.review(admin, app.id, 'approve');
 
+    // Switched off: players cannot host (staff still can).
+    const setHosting = async (enabled: boolean) => {
+      await db
+        .update(schema.featureFlags)
+        .set({ enabled })
+        .where(
+          and(
+            inArray(schema.featureFlags.id, flagIds),
+            eq(schema.featureFlags.key, 'player_hosted_tournaments'),
+          ),
+        );
+      flags.invalidate();
+    };
+    await setHosting(false);
+    try {
+      await expect(tournaments.create(host, draft())).rejects.toMatchObject({
+        response: { code: 'hosting_disabled' },
+      });
+      expect(await tournaments.canHost(host)).toBe(false);
+      expect(await tournaments.canHost(admin)).toBe(true);
+    } finally {
+      await setHosting(true);
+    }
+
+    // Switched on: no organizer application needed.
+    expect(await tournaments.canHost(host)).toBe(true);
     const { id } = await tournaments.create(host, draft());
     tournamentIds.push(id);
     expect((await tournaments.submit(host, id)).status).toBe('pending_review');

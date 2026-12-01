@@ -163,8 +163,7 @@ export class OrganizersController {
   async me(@CurrentUser() user: AuthedUser) {
     return {
       application: await this.organizers.mine(user.sub),
-      canHost:
-        TournamentsService.isStaff(user) || (await this.tournaments.isApprovedOrganizer(user.sub)),
+      canHost: await this.tournaments.canHost(user),
     };
   }
 
