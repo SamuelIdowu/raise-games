@@ -96,11 +96,40 @@ export class MockProviderAdapter extends LedgerBackedAdapter implements WalletPr
 
   async disburse(input: { reference: string }): Promise<DisburseResult> {
     const failure = mockDisburseFailures.shift();
+    const code = mockAuthorizationCodes.shift();
     const result: DisburseResult = failure
       ? { status: 'failed', providerReference: null, reason: failure }
-      : { status: 'processing', providerReference: `mock-${input.reference}` };
+      : code
+        ? {
+            status: 'processing',
+            providerReference: `mock-${input.reference}`,
+            awaitingAuthorization: true,
+          }
+        : { status: 'processing', providerReference: `mock-${input.reference}` };
+    if (code && !failure) mockPendingCodes.set(input.reference, code);
     mockTransfers.set(input.reference, result);
     return result;
+  }
+
+  /** Mock two-factor approval: the code set with `requireAuthorizationNext`. */
+  async authorizeDisbursement(reference: string, code: string): Promise<DisburseResult> {
+    const expected = mockPendingCodes.get(reference);
+    if (!expected || expected !== code) {
+      throw new BadRequestException('Monnify did not accept the code: invalid OTP');
+    }
+    mockPendingCodes.delete(reference);
+    const result: DisburseResult = {
+      status: 'processing',
+      providerReference: `mock-${reference}`,
+    };
+    mockTransfers.set(reference, result);
+    return result;
+  }
+
+  async resendDisbursementCode(reference: string): Promise<void> {
+    if (!mockPendingCodes.has(reference)) {
+      throw new BadRequestException('Monnify could not resend the code: no pending transfer');
+    }
   }
 
   reparseCallback(payload: unknown): ProviderCallback {
@@ -177,6 +206,9 @@ const mockAccountNames = new Map<string, string>();
 const mockDisburseFailures: string[] = [];
 /** What each mock transfer did, so status lookups can answer (tests can override). */
 const mockTransfers = new Map<string, DisburseResult>();
+/** Two-factor approval: codes the next disbursements wait for, and codes still pending. */
+const mockAuthorizationCodes: string[] = [];
+const mockPendingCodes = new Map<string, string>();
 
 export const mockProviderControls = {
   setAccountName(bankCode: string, accountNumber: string, name: string) {
@@ -184,6 +216,10 @@ export const mockProviderControls = {
   },
   failNextDisburse(reason: string) {
     mockDisburseFailures.push(reason);
+  },
+  /** The next disbursement waits for this one-time code (two-factor approval). */
+  requireAuthorizationNext(code: string) {
+    mockAuthorizationCodes.push(code);
   },
   /** Make a later status lookup report this result (a lost callback in tests). */
   setTransferStatus(reference: string, result: DisburseResult) {

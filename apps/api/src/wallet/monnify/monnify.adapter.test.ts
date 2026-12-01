@@ -169,6 +169,39 @@ describe('MonnifyAdapter', () => {
     ).rejects.toThrow(/HTTP 502/);
   });
 
+  it('authorizes a held transfer with its code; a refused code is a 400, no answer is unknown', async () => {
+    const { a, calls } = adapter({
+      'POST /api/v2/disbursements/single/validate-otp': () =>
+        ok({ reference: 'w-1', status: 'SUCCESS', totalFee: 10.75 }),
+      'POST /api/v2/disbursements/single/resend-otp': () => ok({}),
+    });
+    expect(await a.authorizeDisbursement('w-1', '123456')).toEqual({
+      status: 'paid',
+      providerReference: 'w-1',
+      feeMinor: 1075,
+    });
+    await a.resendDisbursementCode('w-1');
+    expect(calls.filter((c) => c.method === 'POST' && c.path.includes('otp'))).toMatchObject([
+      { body: { reference: 'w-1', authorizationCode: '123456' } },
+      { body: { reference: 'w-1' } },
+    ]);
+
+    const wrong = adapter({
+      'POST /api/v2/disbursements/single/validate-otp': () => ({
+        status: 400,
+        json: { requestSuccessful: false, responseMessage: 'Invalid OTP', responseCode: '99' },
+      }),
+    });
+    await expect(wrong.a.authorizeDisbursement('w-1', '000000')).rejects.toMatchObject({
+      status: 400,
+    });
+
+    const down = adapter({
+      'POST /api/v2/disbursements/single/validate-otp': () => ({ status: 502, json: {} }),
+    });
+    await expect(down.a.authorizeDisbursement('w-1', '123456')).rejects.toThrow(/HTTP 502/);
+  });
+
   it('reads transfer status and the wallet balance in kobo', async () => {
     const { a } = adapter({
       'GET /api/v2/disbursements/single/summary': () =>

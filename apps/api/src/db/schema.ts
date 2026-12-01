@@ -715,6 +715,12 @@ export const withdrawals = pgTable(
     providerReference: text('provider_reference'),
     /** Sprint 23: the provider's transfer fee, booked as a platform cost when paid. */
     providerFeeMinor: bigint('provider_fee_minor', { mode: 'number' }),
+    /**
+     * In processing, but the provider holds the transfer until an admin enters the one-time
+     * code it emailed (Monnify two-factor approval). Cleared when the code is accepted or
+     * the withdrawal leaves processing.
+     */
+    awaitingAuthorization: boolean('awaiting_authorization').notNull().default(false),
     attempts: integer('attempts').notNull().default(0),
     failureReason: text('failure_reason'),
     approvedById: uuid('approved_by_id').references(() => users.id),

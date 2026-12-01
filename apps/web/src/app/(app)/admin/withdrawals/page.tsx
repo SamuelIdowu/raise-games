@@ -125,7 +125,12 @@ export default function WithdrawalsPage() {
                   </div>
                 </TableCell>
                 <TableCell>
-                  <WithdrawalStatusChip status={w.status} />
+                  <div className="flex flex-wrap gap-1">
+                    <WithdrawalStatusChip status={w.status} />
+                    {w.status === 'processing' && w.awaitingAuthorization ? (
+                      <StatusChip label="Needs code" variant="dispute" />
+                    ) : null}
+                  </div>
                 </TableCell>
               </TableRow>
             ))}

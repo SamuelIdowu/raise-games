@@ -99,6 +99,16 @@ export interface WalletProviderPort {
    */
   disbursementStatus(reference: string): Promise<DisburseResult | { status: 'unknown' }>;
 
+  /**
+   * Approve a transfer the provider holds for a one-time code (Monnify with two-factor
+   * approval on: the code is emailed to the merchant account). A refused code throws 400
+   * and changes nothing; no answer throws a plain Error (outcome unknown).
+   */
+  authorizeDisbursement(reference: string, code: string): Promise<DisburseResult>;
+
+  /** Ask the provider to send the transfer's one-time code again. */
+  resendDisbursementCode(reference: string): Promise<void>;
+
   /** Sprint 22: banks a player can withdraw to (code + name), from the provider. */
   listBanks(): Promise<Array<{ code: string; name: string }>>;
 
@@ -117,6 +127,8 @@ export type DisburseResult =
       providerReference: string;
       /** Sprint 23: the fee the provider charges for the transfer, when it says. */
       feeMinor?: number;
+      /** Held by the provider until someone enters its one-time code (two-factor approval). */
+      awaitingAuthorization?: boolean;
     }
   | { status: 'failed'; providerReference: string | null; reason: string };
 
