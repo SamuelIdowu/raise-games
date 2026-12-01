@@ -254,6 +254,20 @@ export const adminWalletApi = {
 
   /** Sprint 23: reconciliation on demand, and money that matched no deposit account. */
   reconciliation: () => apiFetch<ReconciliationReport>('/admin/wallet/reconciliation'),
+  /** Money the platform moved by hand between its bank and a provider wallet. */
+  recordWalletTransfer: (body: {
+    provider: string;
+    currency: string;
+    direction: 'in' | 'out';
+    amountMinor: number;
+    bankReference: string;
+    note: string;
+  }) =>
+    send<{ transactionId: string; replayed: boolean }>(
+      'POST',
+      '/admin/wallet/wallet-transfers',
+      body,
+    ),
   unmatchedDeposits: () => apiFetch<UnmatchedDeposit[]>('/admin/wallet/unmatched-deposits'),
   assignUnmatched: (id: string, userId: string, note: string) =>
     send<{ status: string }>('POST', `/admin/wallet/unmatched-deposits/${id}/assign`, {

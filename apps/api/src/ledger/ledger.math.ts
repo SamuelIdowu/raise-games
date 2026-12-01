@@ -24,7 +24,21 @@ export type AccountType =
    * account so the books always equal what the provider actually holds.
    */
   | 'platform_expense'
-  | 'provider_clearing';
+  /**
+   * Money the provider holds in the wallet it pays withdrawals from (`walletBalance`).
+   * Reconciliation compares the two.
+   */
+  | 'provider_clearing'
+  /**
+   * Collections the provider received but has not settled yet (Monnify settles deposits
+   * later, to its wallet or to the platform's bank). Its SETTLEMENT callback empties it.
+   */
+  | 'provider_settlement'
+  /**
+   * The platform's own bank account, on the books only as the other side of money moved
+   * between it and a provider wallet (top-ups, sweeps, collections settled to the bank).
+   */
+  | 'platform_treasury';
 
 export const USER_ACCOUNT_TYPES = [
   'user_available',
@@ -48,7 +62,11 @@ export type TransactionKind =
   | 'withdrawal_return'
   | 'reversal'
   | 'adjustment'
-  | 'provider_fee';
+  | 'provider_fee'
+  /** Collections settled by the provider (to its wallet or to the platform's bank). */
+  | 'settlement'
+  /** Money moved by the platform between its bank and a provider wallet. */
+  | 'treasury_transfer';
 
 /** A logical account; the service resolves it to a row (creating it on first use). */
 export interface AccountKey {
@@ -90,12 +108,26 @@ export function accountRef(key: AccountKey): string {
       return 'platform:provider_fees';
     case 'provider_clearing':
       return `provider:${key.owner}:clearing`;
+    case 'provider_settlement':
+      return `provider:${key.owner}:settlement`;
+    case 'platform_treasury':
+      return 'platform:treasury';
   }
 }
 
-/** Clearing accounts mirror money outside the platform, so they may go negative. */
+/** Accounts that mirror money outside the platform may go negative. */
 export function allowsNegative(type: AccountType): boolean {
-  return type === 'provider_clearing' || type === 'platform_expense';
+  return (
+    type === 'provider_clearing' ||
+    type === 'provider_settlement' ||
+    type === 'platform_expense' ||
+    type === 'platform_treasury'
+  );
+}
+
+/** Account types owned by a provider (the owner is the provider name). */
+export function isProviderAccount(type: AccountType): boolean {
+  return type === 'provider_clearing' || type === 'provider_settlement';
 }
 
 /**
@@ -268,9 +300,63 @@ export function applyPosting(
  * The money left the provider's balance without passing through any player account, so it
  * is booked as a platform cost against the provider's clearing account.
  */
-export function providerFeeLegs(provider: string, feeMinor: number): Leg[] {
+export function providerFeeLegs(
+  provider: string,
+  feeMinor: number,
+  /** Deposit fees come out of money still waiting for settlement, when the provider settles later. */
+  from: 'provider_clearing' | 'provider_settlement' = 'provider_clearing',
+): Leg[] {
   return [
     { account: { type: 'platform_expense' }, amountMinor: -feeMinor },
-    { account: { type: 'provider_clearing', owner: provider }, amountMinor: feeMinor },
+    { account: { type: from, owner: provider }, amountMinor: feeMinor },
+  ];
+}
+
+/**
+ * Money arrived at the provider for a player. A provider that settles collections later
+ * books it as waiting for settlement; one that credits its wallet at once, to clearing.
+ */
+export function depositLegs(
+  provider: string,
+  userId: string,
+  amountMinor: number,
+  into: 'provider_clearing' | 'provider_settlement',
+): Leg[] {
+  return [
+    { account: { type: into, owner: provider }, amountMinor: -amountMinor },
+    { account: { type: 'user_available', owner: userId }, amountMinor },
+  ];
+}
+
+/**
+ * The provider settled collections (net of its fees): they leave "waiting for settlement"
+ * for its wallet, or for the platform's bank.
+ */
+export function settlementLegs(
+  provider: string,
+  amountMinor: number,
+  destination: 'wallet' | 'bank',
+): Leg[] {
+  return [
+    { account: { type: 'provider_settlement', owner: provider }, amountMinor },
+    destination === 'wallet'
+      ? { account: { type: 'provider_clearing', owner: provider }, amountMinor: -amountMinor }
+      : { account: { type: 'platform_treasury' }, amountMinor: -amountMinor },
+  ];
+}
+
+/**
+ * The platform moved its own money between its bank and the provider wallet: 'in' funds
+ * the wallet (e.g. so withdrawals can be paid), 'out' sweeps it (e.g. fees earned).
+ */
+export function treasuryTransferLegs(
+  provider: string,
+  amountMinor: number,
+  direction: 'in' | 'out',
+): Leg[] {
+  const toWallet = direction === 'in' ? amountMinor : -amountMinor;
+  return [
+    { account: { type: 'provider_clearing', owner: provider }, amountMinor: -toWallet },
+    { account: { type: 'platform_treasury' }, amountMinor: toWallet },
   ];
 }

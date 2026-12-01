@@ -15,6 +15,12 @@ import type { HeldStake } from '../ledger/ledger.math';
  */
 export interface WalletProviderPort {
   readonly name: string;
+  /**
+   * True when collections reach the provider's wallet only once it settles them (Monnify):
+   * deposits are booked as waiting for settlement until its settlement callback. False when
+   * a deposit is in the wallet at once (the mock).
+   */
+  readonly settlesCollections: boolean;
   /** Move a stake from available to held. Returns the ledger transaction (null for 0). */
   hold(
     input: { key: string; userId: string; currency: string; amountMinor: number },
@@ -162,4 +168,14 @@ export type ProviderCallback =
   | { kind: 'withdrawal_failed'; withdrawalId: string; reason: string }
   /** Sprint 22: the provider returned a transfer's money to the platform wallet. */
   | { kind: 'withdrawal_reversed'; withdrawalId: string; reason: string }
+  /**
+   * The provider settled collections, net of its fees, to its own wallet or to the
+   * platform's bank account.
+   */
+  | {
+      kind: 'settlement';
+      currency: string;
+      amountMinor: number;
+      destination: 'wallet' | 'bank';
+    }
   | { kind: 'ignored' };

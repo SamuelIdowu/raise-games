@@ -68,6 +68,8 @@ const reservedAccount = z.object({
  */
 export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProviderPort {
   readonly name = MONNIFY;
+  /** Reserved-account payments reach the wallet (or the bank) only at settlement. */
+  readonly settlesCollections = true;
   private readonly logger = new Logger('MonnifyAdapter');
   private banks: { at: number; list: Array<{ code: string; name: string }> } | null = null;
 
@@ -94,7 +96,7 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
     let body: unknown;
     try {
       body = JSON.parse(rawBody);
-      const parsed = parseMonnifyEvent(body, rawBody);
+      const parsed = parseMonnifyEvent(body, rawBody, this.config.walletAccount);
       return { ...parsed, payload: body };
     } catch {
       throw new UnauthorizedException('Malformed webhook body');
@@ -102,7 +104,7 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
   }
 
   reparseCallback(payload: unknown): ProviderCallback {
-    return parseMonnifyEvent(payload, JSON.stringify(payload)).event;
+    return parseMonnifyEvent(payload, JSON.stringify(payload), this.config.walletAccount).event;
   }
 
   // ---------------------------------------------------------------- money in
