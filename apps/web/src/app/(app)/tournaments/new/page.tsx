@@ -213,9 +213,9 @@ export default function NewTournamentPage() {
     return (
       <EmptyState
         pixel="crown"
-        eyebrow="Organizers only"
-        title="You cannot host tournaments yet"
-        description="Apply to become an organizer from the Tournaments page. We review every application."
+        eyebrow="Hosting"
+        title="Hosting isn’t open yet"
+        description="Players can’t host tournaments right now. You can still join one from the Tournaments page."
         action={<ButtonLink href="/tournaments">Back to tournaments</ButtonLink>}
       />
     );

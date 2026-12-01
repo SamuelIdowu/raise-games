@@ -1,18 +1,16 @@
 'use client';
 
 import { useState } from 'react';
-import { organizersApi, type TournamentView } from '@raise/api-client';
+import type { TournamentView } from '@raise/api-client';
 import {
   Banner,
   Button,
   ButtonLink,
   EmptyState,
   PageHeader,
-  Sheet,
   SkeletonCard,
   Tabs,
   tabPanelProps,
-  useToast,
 } from '@/components/ui';
 import { AppPage, RailCard } from '@/components/app/AppPage';
 import { NextMatchRail } from '@/components/app/widgets';
@@ -24,7 +22,6 @@ import {
   useOrganizerStatus,
   useTournaments,
 } from '@/features/tournaments/tournament-kit';
-import { refresh } from '@/lib/use-api';
 
 const TABS: ReadonlyArray<{ key: TournamentView; label: string }> = [
   { key: 'upcoming', label: 'Open' },
@@ -62,21 +59,12 @@ export default function TournamentsPage() {
   const [allGames, setAllGames] = useState(false);
   const list = useTournaments(view, allGames ? undefined : currentGame);
   const organizer = useOrganizerStatus();
-  const [applyOpen, setApplyOpen] = useState(false);
+  // Any player can host while player hosting is switched on; no application needed.
   const canHost = organizer.data?.canHost ?? false;
-  const application = organizer.data?.application ?? null;
 
   const hostAction = canHost ? (
     <ButtonLink href="/tournaments/new">Host a tournament</ButtonLink>
-  ) : application?.status === 'pending' ? (
-    <Button variant="secondary" disabled>
-      Application in review
-    </Button>
-  ) : (
-    <Button variant="secondary" onClick={() => setApplyOpen(true)}>
-      Become an organizer
-    </Button>
-  );
+  ) : null;
 
   return (
     <AppPage
@@ -168,83 +156,6 @@ export default function TournamentsPage() {
           </div>
         ) : null}
       </div>
-
-      <ApplySheet
-        open={applyOpen}
-        onClose={() => setApplyOpen(false)}
-        rejectedNote={application?.status === 'rejected' ? application.reviewNote : null}
-      />
     </AppPage>
-  );
-}
-
-function ApplySheet({
-  open,
-  onClose,
-  rejectedNote,
-}: {
-  open: boolean;
-  onClose: () => void;
-  rejectedNote: string | null;
-}) {
-  const { toast } = useToast();
-  const [pitch, setPitch] = useState('');
-  const [busy, setBusy] = useState(false);
-  const tooShort = pitch.trim().length < 20;
-  const submit = async () => {
-    setBusy(true);
-    try {
-      await organizersApi.apply(pitch.trim());
-      toast({
-        title: 'Application sent',
-        description: 'We will let you know when it is reviewed.',
-      });
-      refresh('tournaments:organizer');
-      onClose();
-    } catch (e) {
-      toast({
-        title: 'Could not send your application',
-        description: e instanceof Error ? e.message : undefined,
-        variant: 'error',
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Sheet
-      open={open}
-      onClose={onClose}
-      title="Become an organizer"
-      footer={
-        <Button fullWidth loading={busy} disabled={tooShort} onClick={() => void submit()}>
-          Send application
-        </Button>
-      }
-    >
-      <div className="space-y-4 text-body-sm">
-        <p className="text-fg-subtle">
-          Organizers run their own tournaments on RAISE. Every event is still reviewed before it
-          opens, and disputes are always decided by RAISE moderators.
-        </p>
-        {rejectedNote ? (
-          <Banner variant="system">Your last application was not approved: {rejectedNote}</Banner>
-        ) : null}
-        <label className="flex flex-col gap-2">
-          <span className="font-medium text-fg">Tell us about the events you want to run</span>
-          <textarea
-            value={pitch}
-            onChange={(e) => setPitch(e.target.value)}
-            rows={6}
-            maxLength={1000}
-            className="rounded-control border border-line-strong bg-surface p-3 text-body text-fg focus:border-accent focus:outline-none"
-            placeholder="Which games, how often, who plays, and any events you have run before."
-          />
-          <span className="text-fg-subtle">
-            {pitch.trim().length}/1000 · at least 20 characters
-          </span>
-        </label>
-      </div>
-    </Sheet>
   );
 }

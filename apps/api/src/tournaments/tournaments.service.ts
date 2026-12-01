@@ -78,7 +78,7 @@ export const TOURNAMENT_MESSAGES = {
   notFound: 'Tournament not found',
   disabled: 'Tournaments are not available yet.',
   paidDisabled: 'Paid tournaments are not available yet.',
-  notOrganizer: 'Only approved organizers can host tournaments.',
+  hostingDisabled: 'Hosting tournaments is not open to players yet.',
   notYours: 'Only the organizer can change this tournament.',
   notDraft: 'Only drafts can be edited.',
   registrationClosed: 'Registration is not open.',
@@ -191,27 +191,22 @@ export class TournamentsService {
     return user.role === 'admin' || user.role === 'moderator';
   }
 
-  async isApprovedOrganizer(userId: string): Promise<boolean> {
-    const rows = await db
-      .select({ id: schema.organizerApplications.id })
-      .from(schema.organizerApplications)
-      .where(
-        and(
-          eq(schema.organizerApplications.userId, userId),
-          eq(schema.organizerApplications.status, 'approved'),
-        ),
-      )
-      .limit(1);
-    return rows.length > 0;
+  /**
+   * Anyone may host while the `player_hosted_tournaments` flag is on (owner decision
+   * 2026-12-01; no organizer application needed). Staff always can. Player-hosted events
+   * still go to staff review before registration opens.
+   */
+  async canHost(user: AuthedUser): Promise<boolean> {
+    if (TournamentsService.isStaff(user)) return true;
+    const jurisdiction = await this.jurisdictionOf(user.sub);
+    return this.flags.isEnabled(FLAG_PLAYER_HOSTED, { jurisdiction });
   }
 
   private async assertCanHost(user: AuthedUser): Promise<void> {
-    if (TournamentsService.isStaff(user)) return;
-    await this.assertEnabled(user.sub, FLAG_PLAYER_HOSTED, TOURNAMENT_MESSAGES.notOrganizer);
-    if (!(await this.isApprovedOrganizer(user.sub))) {
+    if (!(await this.canHost(user))) {
       throw new ForbiddenException({
-        code: 'not_organizer',
-        message: TOURNAMENT_MESSAGES.notOrganizer,
+        code: 'hosting_disabled',
+        message: TOURNAMENT_MESSAGES.hostingDisabled,
       });
     }
   }
