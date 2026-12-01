@@ -1,4 +1,4 @@
-/** The API origin; a trailing slash in the setting would turn every path into `//path` (a 404). */
+/** The API origin, without a trailing slash: one would double the slash in every request (a 404). */
 export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001').replace(
   /\/+$/,
   '',
