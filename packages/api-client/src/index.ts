@@ -27,6 +27,7 @@ export { notificationsApi } from './notifications';
 export { dmApi } from './dm';
 export { betaApi } from './beta';
 export { walletApi, adminWalletApi, kycApi, limitsApi } from './wallet';
+export { tournamentsApi, organizersApi, adminTournamentsApi } from './tournaments';
 export { ServerEvents, ClientEvents } from './realtime';
 export type { MeResponse, UpdateMeRequest, UsernameAvailability } from './auth';
 export type { ConsentStatus, AcceptConsentRequest } from './consent';
@@ -136,7 +137,9 @@ export type {
   Page,
   StakeBand,
   StakeLimitRule,
+  ReconciliationReport,
   StakingInfo,
+  UnmatchedDeposit,
   WalletBucket,
   WalletHistoryItem,
   WalletSummary,
@@ -144,3 +147,21 @@ export type {
   WithdrawalLimitRule,
   WithdrawalStatus,
 } from './wallet';
+export type {
+  AdminOrganizerRow,
+  AdminTournamentRow,
+  BracketNodeView,
+  CreateTournamentRequest,
+  OrganizerApplication,
+  PrizeShare,
+  StandingRow,
+  TournamentDetail,
+  TournamentEntryStatus,
+  TournamentEntryView,
+  TournamentFormat,
+  TournamentFormatConfig,
+  TournamentScheduleMode,
+  TournamentStatus,
+  TournamentSummary,
+  TournamentView,
+} from './tournaments';

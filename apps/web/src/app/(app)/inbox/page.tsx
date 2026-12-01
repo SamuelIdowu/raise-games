@@ -532,6 +532,14 @@ const TYPE_LABELS: Record<NotificationType, string> = {
   winnings_available: 'Winnings are ready to withdraw',
   withdrawal_update: 'Your withdrawal changes status',
   kyc_result: 'Your identity check finishes',
+  tournament_match_ready: 'Your tournament match is ready',
+  tournament_check_in: 'Tournament check-in opens',
+  tournament_eliminated: 'You are knocked out of a tournament',
+  tournament_completed: 'A tournament you played finishes',
+  tournament_prize_won: 'You win a tournament prize',
+  tournament_cancelled: 'A tournament you joined is cancelled',
+  tournament_reviewed: 'Your tournament is reviewed',
+  organizer_reviewed: 'Your organizer application is reviewed',
 };
 
 const toTime = (m: number | null) =>

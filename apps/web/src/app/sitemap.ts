@@ -1,6 +1,6 @@
 import { MetadataRoute } from 'next';
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://raise.ng';
+const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://raise.ng').replace(/\/+$/, '');
 
 /**
  * Public pages only (pre-deploy audit 2026-11-27). Everything under the app and onboarding

@@ -22,6 +22,20 @@ import { FlagsService } from '../wallet/flags.service';
 import { KycService } from './kyc.service';
 
 const startBody = z.object({ level: z.enum(['tier2', 'tier3']).default('tier2') });
+const personName = z
+  .string()
+  .trim()
+  .min(2)
+  .max(60)
+  .regex(/^[\p{L}\u2019' -]+$/u, 'Letters only');
+const verifyBody = z.object({
+  level: z.enum(['tier2', 'tier3']).default('tier2'),
+  idType: z.enum(['bvn', 'nin']),
+  idNumber: z.string().regex(/^\d{11}$/, 'Enter the 11-digit number'),
+  firstName: personName,
+  lastName: personName,
+  dateOfBirth: z.iso.date(),
+});
 
 /**
  * Sprint 20: the player's identity check. 404 until `wallet_ui` is on for the player's
@@ -50,6 +64,18 @@ export class KycController {
     await this.gate(user.sub);
     await enforceRateLimit(`rl:kyc:start:${user.sub}`, 5, 3_600_000);
     return this.kyc.start(user.sub, body.level);
+  }
+
+  /** Sprint 23: an immediate BVN/NIN check. Each one costs money, so it is rate limited hard. */
+  @Post('verify')
+  @HttpCode(200)
+  async verify(
+    @CurrentUser() user: AuthedUser,
+    @Body(new ZodValidationPipe(verifyBody)) body: z.infer<typeof verifyBody>,
+  ) {
+    await this.gate(user.sub);
+    await enforceRateLimit(`rl:kyc:verify:${user.sub}`, 3, 24 * 3_600_000);
+    return this.kyc.verify(user.sub, body);
   }
 
   private async gate(userId: string) {

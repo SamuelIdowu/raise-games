@@ -20,7 +20,7 @@ const spaceGrotesk = Space_Grotesk({
   preload: true,
 });
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://raise.ng';
+const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://raise.ng').replace(/\/+$/, '');
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),

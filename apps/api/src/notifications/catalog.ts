@@ -30,6 +30,15 @@ export const NOTIFICATION_TYPES = [
   'withdrawal_update',
   // Sprint 20.
   'kyc_result',
+  // Stage 3: tournaments.
+  'tournament_match_ready',
+  'tournament_check_in',
+  'tournament_eliminated',
+  'tournament_completed',
+  'tournament_prize_won',
+  'tournament_cancelled',
+  'tournament_reviewed',
+  'organizer_reviewed',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
@@ -259,7 +268,115 @@ export const CATALOG: Record<NotificationType, CatalogEntry> = {
         : 'Check the details and try again from your wallet.',
     link: () => '/wallet',
   },
+  tournament_match_ready: {
+    group: 'challenges',
+    defaults: { push: true, email: true },
+    critical: false,
+    icon: 'trophy',
+    title: (p) => `Your ${p.title} match is ready`,
+    body: (p) => `You play ${name(p)}. Report the result before ${when(p.resultDeadline)}.`,
+    link: (p) => `/matches/${p.matchId}`,
+  },
+  tournament_check_in: {
+    group: 'challenges',
+    defaults: { push: true, email: false },
+    critical: false,
+    icon: 'hourglass',
+    title: (p) => `Check in for ${p.title}`,
+    body: (p) => `Check in before ${when(p.startsAt)} or you will be dropped and refunded.`,
+    link: (p) => `/tournaments/${p.tournamentId}`,
+  },
+  tournament_eliminated: {
+    group: 'results',
+    defaults: { push: false, email: false },
+    critical: false,
+    icon: 'ban',
+    title: (p) => `You are out of ${p.title}`,
+    body: () => 'Follow the rest of the bracket from the tournament page.',
+    link: (p) => `/tournaments/${p.tournamentId}`,
+  },
+  tournament_completed: {
+    group: 'results',
+    defaults: { push: true, email: false },
+    critical: false,
+    icon: 'trophy',
+    title: (p) => `${p.title} has finished`,
+    body: (p) =>
+      p.place ? `You finished ${ordinal(Number(p.place))}.` : 'See the final standings.',
+    link: (p) => `/tournaments/${p.tournamentId}`,
+  },
+  tournament_prize_won: {
+    group: 'account',
+    defaults: { push: true, email: true },
+    critical: false,
+    icon: 'wallet',
+    title: (p) => `You won ${money(p)} in ${p.title}`,
+    body: () => 'It moves to your available balance once the dispute window closes.',
+    link: () => '/wallet',
+  },
+  tournament_cancelled: {
+    group: 'challenges',
+    defaults: { push: true, email: true },
+    critical: false,
+    icon: 'ban',
+    title: (p) => `${p.title} was cancelled`,
+    body: (p) =>
+      `${p.reason ?? 'The organizer cancelled it.'}${p.refunded ? ' Your entry fee is back in your wallet.' : ''}`,
+    link: (p) => `/tournaments/${p.tournamentId}`,
+  },
+  tournament_reviewed: {
+    group: 'account',
+    defaults: { push: true, email: true },
+    critical: false,
+    icon: 'check',
+    title: (p) => (p.approved ? `${p.title} is open for registration` : `${p.title} needs changes`),
+    body: (p) =>
+      String(
+        p.note ?? (p.approved ? 'Players can join now.' : 'Edit the draft and submit it again.'),
+      ),
+    link: (p) => `/tournaments/${p.tournamentId}`,
+  },
+  organizer_reviewed: {
+    group: 'account',
+    defaults: { push: true, email: true },
+    critical: false,
+    icon: 'shield',
+    title: (p) =>
+      p.status === 'approved'
+        ? 'You can now host tournaments'
+        : p.status === 'revoked'
+          ? 'Your organizer access was removed'
+          : 'Your organizer application was not approved',
+    body: (p) =>
+      String(
+        p.note ??
+          (p.status === 'approved'
+            ? 'Create your first event from Tournaments.'
+            : 'Contact support if you have questions.'),
+      ),
+    link: () => '/tournaments',
+  },
 };
+
+/** ISO time → "Mon 2 Dec, 18:00" (Lagos), for tournament deadlines. */
+function when(iso: unknown): string {
+  if (typeof iso !== 'string') return 'the deadline';
+  return new Date(iso).toLocaleString('en-NG', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'Africa/Lagos',
+  });
+}
+
+/** 1 → "1st", 2 → "2nd", 11 → "11th", 23 → "23rd". */
+function ordinal(n: number): string {
+  const suffix = ['th', 'st', 'nd', 'rd'];
+  const v = n % 100;
+  return `${n}${suffix[(v - 20) % 10] ?? suffix[v] ?? suffix[0]}`;
+}
 
 export function render(type: NotificationType, params: Params) {
   const entry = CATALOG[type];

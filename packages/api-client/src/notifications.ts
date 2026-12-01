@@ -18,7 +18,15 @@ export type NotificationType =
   | 'deposit_received'
   | 'winnings_available'
   | 'withdrawal_update'
-  | 'kyc_result';
+  | 'kyc_result'
+  | 'tournament_match_ready'
+  | 'tournament_check_in'
+  | 'tournament_eliminated'
+  | 'tournament_completed'
+  | 'tournament_prize_won'
+  | 'tournament_cancelled'
+  | 'tournament_reviewed'
+  | 'organizer_reviewed';
 
 export interface NotificationItem {
   id: string;

@@ -18,3 +18,7 @@ allowBuilds:
 # advisories (GHSA, fixed in 5.12.2–5.12.5). Force the patched line until Nest bumps its pin.
 overrides:
   fastify: ^5.12.8
+  # Security: engine.io <6.6.12 has an upgrade-error DoS (socket.io pins ~6.6.x), and
+  # cross-spawn 7.0.x a Windows batch-file command injection. Patched lines until upstream bumps.
+  engine.io: ^6.6.12
+  cross-spawn: ^7.1.0

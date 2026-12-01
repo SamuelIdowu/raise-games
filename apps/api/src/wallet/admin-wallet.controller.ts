@@ -16,7 +16,9 @@ import { JwtAuthGuard, type AuthedUser } from '../auth/jwt-auth.guard';
 import { StaffMfaGuard, StepUp } from '../moderation/mfa';
 import { ZodValidationPipe } from '../shared/zod-validation.pipe';
 import { MoneyAdminService } from './money-admin.service';
+import { ReconciliationService } from './reconciliation.service';
 import { WalletAccountService } from './wallet-account.service';
+import { WalletService } from './wallet.service';
 import { WITHDRAWAL_STATUSES } from './withdrawals.rules';
 import { WithdrawalsService } from './withdrawals.service';
 
@@ -68,6 +70,10 @@ const withdrawalLimitBody = z.object({
     .min(0)
     .max(24 * 30),
 });
+const assignBody = z.object({
+  userId: z.uuid(),
+  note: z.string().trim().min(5).max(500),
+});
 const ledgerQ = z.object({
   currency: currency.default('NGN'),
   cursor: z.string().max(500).optional(),
@@ -87,6 +93,8 @@ export class AdminWalletController {
     private readonly withdrawals: WithdrawalsService,
     private readonly money: MoneyAdminService,
     private readonly accounts: WalletAccountService,
+    private readonly wallet: WalletService,
+    private readonly reconciliation: ReconciliationService,
   ) {}
 
   // ---------------------------------------------------------------- withdrawals
@@ -194,6 +202,32 @@ export class AdminWalletController {
     @Body(new ZodValidationPipe(withdrawalLimitBody)) b: z.infer<typeof withdrawalLimitBody>,
   ) {
     return this.money.setWithdrawalLimit(me, b);
+  }
+
+  // ---------------------------------------------------------------- reconciliation (Sprint 23)
+
+  /** The reconciliation report on demand (the same one the nightly job runs). */
+  @Get('reconciliation')
+  reconciliationReport(@CurrentUser() me: AuthedUser) {
+    assertAdmin(me);
+    return this.reconciliation.reconcile();
+  }
+
+  @Get('unmatched-deposits')
+  unmatchedDeposits(@CurrentUser() me: AuthedUser) {
+    return this.wallet.unmatchedDeposits(me);
+  }
+
+  /** Credit money that arrived for no known account to the player it belongs to. */
+  @Post('unmatched-deposits/:id/assign')
+  @HttpCode(200)
+  @StepUp()
+  assignUnmatched(
+    @CurrentUser() me: AuthedUser,
+    @Param(new ZodValidationPipe(idParam)) p: IdParam,
+    @Body(new ZodValidationPipe(assignBody)) b: z.infer<typeof assignBody>,
+  ) {
+    return this.wallet.assignUnmatchedDeposit(me, p.id, b.userId, b.note);
   }
 
   // ---------------------------------------------------------------- per-player ledger

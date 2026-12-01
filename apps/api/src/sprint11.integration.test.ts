@@ -311,6 +311,12 @@ describe('Sprint 11 - notifications', () => {
       emailVerified: true,
     });
 
+    // One account per confirmed email: another player cannot take it.
+    await expect(svc.updateSettings(as(a), { email: 'Other@Example.test' })).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'email_in_use' },
+    });
+
     // Saving the same address again keeps it confirmed and sends nothing.
     const before = MockEmailChannel.outbox.length;
     await svc.updateSettings(as(b), { email: 'other@example.test' });

@@ -55,6 +55,12 @@ export interface WalletProviderPort {
    */
   verifyCallback(rawBody: string, headers: CallbackHeaders): VerifiedCallback;
 
+  /**
+   * Sprint 23: read a callback that was stored earlier (its signature was checked when it
+   * arrived), e.g. to assign an unmatched deposit to a player.
+   */
+  reparseCallback(payload: unknown): ProviderCallback;
+
   /** Create (idempotently, by `reference`) the account a player pays into. */
   createDepositChannel(input: {
     reference: string;
@@ -106,7 +112,12 @@ export interface WalletProviderPort {
 export type CallbackHeaders = Record<string, string | string[] | undefined>;
 
 export type DisburseResult =
-  | { status: 'processing' | 'paid'; providerReference: string }
+  | {
+      status: 'processing' | 'paid';
+      providerReference: string;
+      /** Sprint 23: the fee the provider charges for the transfer, when it says. */
+      feeMinor?: number;
+    }
   | { status: 'failed'; providerReference: string | null; reason: string };
 
 export interface VerifiedCallback {
@@ -127,8 +138,15 @@ export type ProviderCallback =
       /** The mock names the player; real providers name the deposit channel. */
       userId?: string;
       channelReference?: string;
+      /** Sprint 23: what the provider kept from this deposit (credited amount is gross). */
+      feeMinor?: number;
     }
-  | { kind: 'withdrawal_paid'; withdrawalId: string; providerReference?: string }
+  | {
+      kind: 'withdrawal_paid';
+      withdrawalId: string;
+      providerReference?: string;
+      feeMinor?: number;
+    }
   | { kind: 'withdrawal_failed'; withdrawalId: string; reason: string }
   /** Sprint 22: the provider returned a transfer's money to the platform wallet. */
   | { kind: 'withdrawal_reversed'; withdrawalId: string; reason: string }

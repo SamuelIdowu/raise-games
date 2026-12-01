@@ -29,7 +29,7 @@ import { refresh } from '@/lib/use-api';
 import { formatRelative } from '@/lib/datetime';
 import { outcomeTag } from '@/lib/match-status';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
+const API_BASE = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001').replace(/\/+$/, '');
 
 interface GameProfileDto {
   id: string;

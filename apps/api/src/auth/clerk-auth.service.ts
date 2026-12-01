@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   Inject,
   Injectable,
   NotFoundException,
@@ -11,6 +12,7 @@ import { db, schema } from '../db/client';
 import { INVITE_COPY, redeemInvite } from '../beta/invites';
 import { AuthService } from './auth.service';
 import { CLERK_GATEWAY, type ClerkGateway, type ClerkIdentity } from './clerk.gateway';
+import { confirmedEmailOwner, EMAIL_IN_USE, isConfirmedEmailConflict } from './email-owner';
 
 interface SessionMeta {
   deviceId?: string;
@@ -20,6 +22,8 @@ interface SessionMeta {
 
 export const CLERK_COPY = {
   emailUnverified: 'Confirm your email address first, then sign in again.',
+  emailInUse:
+    'This email already belongs to a RAISE account. Sign in the way you did before (Google, email code or phone).',
 } as const;
 
 type UserRow = typeof schema.users.$inferSelect;
@@ -33,6 +37,10 @@ function isUniqueViolation(error: unknown): boolean {
     if (e.code === '23505') return true;
   }
   return false;
+}
+
+function emailInUse(): ConflictException {
+  return new ConflictException({ code: EMAIL_IN_USE.code, message: CLERK_COPY.emailInUse });
 }
 
 /**
@@ -98,6 +106,10 @@ export class ClerkAuthService {
     const linked = await this.linkByVerifiedEmail(identity);
     if (linked) return linked;
 
+    // One account per confirmed email: Clerk can give the same address a second user id
+    // (say, email code first, Google later). That must not open a second RAISE account.
+    if (identity.email && (await confirmedEmailOwner(identity.email))) throw emailInUse();
+
     // A new account. Closed beta: the invite is checked first and redeemed in the same
     // transaction that creates the account, as in the OTP flow.
     const gated = await this.auth.gate();
@@ -105,23 +117,25 @@ export class ClerkAuthService {
 
     const id = uuidv7();
     const now = new Date();
-    const inserted = await db.transaction(async (tx) => {
-      const rows = await tx
-        .insert(schema.users)
-        .values({
-          id,
-          clerkUserId: identity.clerkUserId,
-          email: identity.email,
-          emailVerifiedAt: now,
-          identityTier: 'tier0_unverified',
-        })
-        // Two first sign-ins for the same Clerk user can race; the unique index picks one.
-        .onConflictDoNothing({ target: schema.users.clerkUserId })
-        .returning({ id: schema.users.id });
-      if (rows.length > 0 && gated && !(await redeemInvite(tx, inviteCode ?? '', id)))
-        throw new ForbiddenException({ code: 'invite_invalid', message: INVITE_COPY.invalid });
-      return rows;
-    });
+    const inserted = await this.insertOrRefuse(() =>
+      db.transaction(async (tx) => {
+        const rows = await tx
+          .insert(schema.users)
+          .values({
+            id,
+            clerkUserId: identity.clerkUserId,
+            email: identity.email,
+            emailVerifiedAt: now,
+            identityTier: 'tier0_unverified',
+          })
+          // Two first sign-ins for the same Clerk user can race; the unique index picks one.
+          .onConflictDoNothing({ target: schema.users.clerkUserId })
+          .returning({ id: schema.users.id });
+        if (rows.length > 0 && gated && !(await redeemInvite(tx, inviteCode ?? '', id)))
+          throw new ForbiddenException({ code: 'invite_invalid', message: INVITE_COPY.invalid });
+        return rows;
+      }),
+    );
 
     if (inserted.length === 0) {
       const winner = await this.byClerkId(identity.clerkUserId);
@@ -181,6 +195,18 @@ export class ClerkAuthService {
       meta: { method: 'clerk' },
     });
     return updated;
+  }
+
+  /** A parallel sign-up that confirmed the same email first wins (users_verified_email_uq). */
+  private async insertOrRefuse<T>(insert: () => Promise<T>): Promise<T> {
+    try {
+      return await insert();
+    } catch (error) {
+      if (isConfirmedEmailConflict(error)) {
+        throw emailInUse();
+      }
+      throw error;
+    }
   }
 
   private async byClerkId(clerkUserId: string): Promise<UserRow | null> {

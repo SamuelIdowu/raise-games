@@ -22,6 +22,33 @@ export interface KycProviderPort {
     rawBody: string,
     headers: Record<string, string | string[] | undefined>,
   ): KycCallback;
+  /**
+   * Sprint 23: providers that check identity numbers synchronously (Monnify's BVN/NIN
+   * match) answer here instead of through a hosted flow and a callback.
+   */
+  verifyNow?(input: KycSubmission): Promise<KycDecision>;
+}
+
+/** What the player enters for a synchronous check. Never logged; the number is stored encrypted. */
+export interface KycSubmission {
+  userId: string;
+  level: KycLevel;
+  idType: 'bvn' | 'nin';
+  /** 11 digits. */
+  idNumber: string;
+  firstName: string;
+  lastName: string;
+  /** YYYY-MM-DD. */
+  dateOfBirth: string;
+  phone?: string | null;
+}
+
+export interface KycDecision {
+  outcome: 'verified' | 'rejected';
+  /** The legal name to record (from the provider when it returns one). */
+  verifiedName: string | null;
+  /** Why it was rejected, in words a player can act on. */
+  reason?: string;
 }
 
 /** tier2: government ID plus selfie. tier3: tier2 plus proof of address or enhanced checks. */

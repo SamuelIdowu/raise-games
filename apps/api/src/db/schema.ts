@@ -22,6 +22,7 @@ import {
   bigserial,
   bigint,
   doublePrecision,
+  type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
 import { sql } from 'drizzle-orm';
 
@@ -75,6 +76,11 @@ export const users = pgTable(
   (t) => [
     uniqueIndex('users_phone_uq').on(t.phone),
     uniqueIndex('users_clerk_user_id_uq').on(t.clerkUserId),
+    // One account per confirmed email, ignoring case (auth/email-owner.ts). Unconfirmed
+    // addresses claim nothing; erasure clears both columns.
+    uniqueIndex('users_verified_email_uq')
+      .on(sql`lower(${t.email})`)
+      .where(sql`${t.emailVerifiedAt} IS NOT NULL AND ${t.deletedAt} IS NULL`),
     // Usernames are unique ignoring case: "Ade" and "ade" are the same player name.
     uniqueIndex('users_display_name_lower_uq')
       .on(sql`lower(${t.displayName})`)
@@ -394,6 +400,11 @@ export const challenges = pgTable(
     /** Unique per poster (audit #6): another player's key never returns their challenge. */
     idempotencyKey: uuid('idempotency_key'),
     acceptedById: uuid('accepted_by_id').references(() => users.id),
+    /**
+     * Stage 3: set on the hidden challenge that backs a tournament match. These never
+     * appear on the board or in players' challenge lists.
+     */
+    competitionId: uuid('competition_id').references((): AnyPgColumn => tournaments.id),
     acceptedAt: timestamp('accepted_at', { withTimezone: true }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     expiredAt: timestamp('expired_at', { withTimezone: true }),
@@ -407,6 +418,7 @@ export const challenges = pgTable(
     uniqueIndex('challenges_poster_idempotency_uq').on(t.posterId, t.idempotencyKey),
     index('challenges_target_idx').on(t.targetPlayerId, t.status),
     index('challenges_deadline_idx').on(t.status, t.acceptanceDeadline),
+    index('challenges_competition_idx').on(t.competitionId),
   ],
 );
 
@@ -504,8 +516,8 @@ export const matches = pgTable(
     winnerSide: integer('winner_side'),
     /** How the match was decided: agreement | auto_timeout | no_show_conceded | no_show_timeout. */
     decidedVia: text('decided_via'),
-    /** Sprint 13 (F13.5): Stage 3 bracket/competition slot; null for 1v1 challenges. */
-    competitionId: uuid('competition_id'),
+    /** Sprint 13 (F13.5): the tournament this match belongs to; null for 1v1 challenges. */
+    competitionId: uuid('competition_id').references((): AnyPgColumn => tournaments.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -701,6 +713,8 @@ export const withdrawals = pgTable(
     /** The paid (→ clearing) or returned (→ available) posting. */
     settleTransactionId: uuid('settle_transaction_id').references(() => ledgerTransactions.id),
     providerReference: text('provider_reference'),
+    /** Sprint 23: the provider's transfer fee, booked as a platform cost when paid. */
+    providerFeeMinor: bigint('provider_fee_minor', { mode: 'number' }),
     attempts: integer('attempts').notNull().default(0),
     failureReason: text('failure_reason'),
     approvedById: uuid('approved_by_id').references(() => users.id),
@@ -717,6 +731,25 @@ export const withdrawals = pgTable(
     index('withdrawals_user_idx').on(t.userId, t.createdAt),
   ],
 );
+
+/**
+ * Sprint 23: the identity number a verified check matched (BVN or NIN), encrypted at rest
+ * (shared/secret-box). Monnify needs it to reserve a deposit account (CBN rule). One row
+ * per player; only the last four digits are ever shown.
+ */
+export const kycIdentities = pgTable('kyc_identities', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  /** 'bvn' | 'nin' */
+  idType: text('id_type').notNull(),
+  idNumberEnc: text('id_number_enc').notNull(),
+  idLast4: text('id_last4').notNull(),
+  /** YYYY-MM-DD as matched by the provider. */
+  dateOfBirth: text('date_of_birth').notNull(),
+  provider: text('provider').notNull(),
+  verifiedAt: timestamp('verified_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 /**
  * Sprint 20: one identity check with the KYC provider. The provider's callback names the
@@ -1455,4 +1488,203 @@ export const moderatorNotes = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('moderator_notes_dispute_idx').on(t.disputeId, t.createdAt)],
+);
+
+// ---------------------------------------------------------------------------------------
+// Stage 3: tournaments
+// ---------------------------------------------------------------------------------------
+
+export const tournamentFormatEnum = pgEnum('tournament_format', [
+  'single_elim',
+  'double_elim',
+  'round_robin',
+  'swiss',
+]);
+export const tournamentScheduleModeEnum = pgEnum('tournament_schedule_mode', [
+  'round_deadline',
+  'fixed_start',
+]);
+export const tournamentStatusEnum = pgEnum('tournament_status', [
+  'draft',
+  'pending_review',
+  'registration_open',
+  'check_in',
+  'in_progress',
+  'completed',
+  'cancelled',
+]);
+export const tournamentEntryStatusEnum = pgEnum('tournament_entry_status', [
+  'registered',
+  'checked_in',
+  'withdrawn',
+  'disqualified',
+  'eliminated',
+  'finished',
+]);
+
+/**
+ * A tournament. The organizer picks the format and the scheduling mode. The whole bracket
+ * is one JSON document (`bracket`, a BracketState from tournaments/engines), changed only
+ * through the pure engine under the row's optimistic `version`.
+ */
+export const tournaments = pgTable(
+  'tournaments',
+  {
+    id: uuid('id').primaryKey(),
+    organizerId: uuid('organizer_id')
+      .notNull()
+      .references(() => users.id),
+    gameId: uuid('game_id')
+      .notNull()
+      .references(() => games.id),
+    formatId: uuid('format_id')
+      .notNull()
+      .references(() => gameFormats.id),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    rules: text('rules').notNull().default(''),
+    format: tournamentFormatEnum('format').notNull(),
+    /** FormatConfig: third-place match, grand-final reset, legs, Swiss rounds, points. */
+    formatConfig: jsonb('format_config').notNull().default({}),
+    scheduleMode: tournamentScheduleModeEnum('schedule_mode').notNull(),
+    /** round_deadline: hours each round stays open. */
+    roundHours: integer('round_hours'),
+    /** fixed_start: check-in opens this many minutes before the start. */
+    checkInMinutes: integer('check_in_minutes'),
+    minPlayers: integer('min_players').notNull(),
+    maxPlayers: integer('max_players').notNull(),
+    entryFeeMinor: bigint('entry_fee_minor', { mode: 'number' }).notNull().default(0),
+    currency: text('currency').notNull().default('NGN'),
+    feeScheduleVersion: integer('fee_schedule_version').notNull().default(1),
+    /** [{ place, bps }], bps summing to 10000. */
+    prizeTable: jsonb('prize_table').notNull(),
+    status: tournamentStatusEnum('status').notNull().default('draft'),
+    registrationOpensAt: timestamp('registration_opens_at', { withTimezone: true }).notNull(),
+    registrationClosesAt: timestamp('registration_closes_at', { withTimezone: true }).notNull(),
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+    bracket: jsonb('bracket'),
+    currentRound: integer('current_round').notNull().default(0),
+    /** When the current round closes (round_deadline) or starts (fixed_start). */
+    roundDeadlineAt: timestamp('round_deadline_at', { withTimezone: true }),
+    reviewedById: uuid('reviewed_by_id').references(() => users.id),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    reviewNote: text('review_note'),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+    cancelReason: text('cancel_reason'),
+    /** The prize posting (held entry fees → winners' pending), once settled. */
+    settleTransactionId: uuid('settle_transaction_id').references(() => ledgerTransactions.id),
+    settledAt: timestamp('settled_at', { withTimezone: true }),
+    /** Why staff need to look (e.g. an appeal overturned a result the bracket already used). */
+    attentionReason: text('attention_reason'),
+    version: integer('version').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('tournaments_status_start_idx').on(t.status, t.startsAt),
+    index('tournaments_organizer_idx').on(t.organizerId, t.createdAt),
+    index('tournaments_game_idx').on(t.gameId, t.status),
+    index('tournaments_round_deadline_idx').on(t.status, t.roundDeadlineAt),
+  ],
+);
+
+/**
+ * One player in one tournament, with their entry fee. The fee is held at registration
+ * (available → held) and either refunded or paid into the prize pool at settlement.
+ */
+export const tournamentEntries = pgTable(
+  'tournament_entries',
+  {
+    id: uuid('id').primaryKey(),
+    tournamentId: uuid('tournament_id')
+      .notNull()
+      .references(() => tournaments.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    gameProfileId: uuid('game_profile_id')
+      .notNull()
+      .references(() => gameProfiles.id),
+    status: tournamentEntryStatusEnum('status').notNull().default('registered'),
+    seed: integer('seed'),
+    finalPlace: integer('final_place'),
+    prizeMinor: bigint('prize_minor', { mode: 'number' }),
+    /** Entry fee money: 'none' (free) | 'held' | 'refunded' | 'settled'. */
+    feeStatus: text('fee_status').notNull().default('none'),
+    feeMinor: bigint('fee_minor', { mode: 'number' }).notNull().default(0),
+    feeHoldTxId: uuid('fee_hold_tx_id').references(() => ledgerTransactions.id),
+    feeRefundTxId: uuid('fee_refund_tx_id').references(() => ledgerTransactions.id),
+    /**
+     * Prize money: 'none' | 'pending' (in user_pending until release_after) | 'paid'.
+     * Settlement posts held fees → winners' pending; the payout job moves it to available.
+     */
+    prizeStatus: text('prize_status').notNull().default('none'),
+    prizeReleaseAfter: timestamp('prize_release_after', { withTimezone: true }),
+    prizePayoutTxId: uuid('prize_payout_tx_id').references(() => ledgerTransactions.id),
+    checkedInAt: timestamp('checked_in_at', { withTimezone: true }),
+    withdrawnAt: timestamp('withdrawn_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('tournament_entries_tournament_user_uq').on(t.tournamentId, t.userId),
+    index('tournament_entries_user_idx').on(t.userId, t.createdAt),
+    index('tournament_entries_prize_due_idx').on(t.prizeStatus, t.prizeReleaseAfter),
+  ],
+);
+
+/**
+ * The real 1v1 match played for a bracket node. Best-of series have one row per game.
+ * Each match has a hidden backing challenge (challenges.competition_id set), so the match
+ * room, results, disputes and ratings work unchanged.
+ */
+export const tournamentMatches = pgTable(
+  'tournament_matches',
+  {
+    id: uuid('id').primaryKey(),
+    tournamentId: uuid('tournament_id')
+      .notNull()
+      .references(() => tournaments.id, { onDelete: 'cascade' }),
+    nodeKey: text('node_key').notNull(),
+    game: integer('game').notNull().default(1),
+    round: integer('round').notNull(),
+    matchId: uuid('match_id')
+      .notNull()
+      .references(() => matches.id, { onDelete: 'cascade' }),
+    /** Set once the engine has taken this match's result. */
+    appliedAt: timestamp('applied_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('tournament_matches_node_game_uq').on(t.tournamentId, t.nodeKey, t.game),
+    uniqueIndex('tournament_matches_match_uq').on(t.matchId),
+  ],
+);
+
+/** A player asking to host tournaments. An approved application lets them create events. */
+export const organizerApplications = pgTable(
+  'organizer_applications',
+  {
+    id: uuid('id').primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** 'pending' | 'approved' | 'rejected' | 'revoked' */
+    status: text('status').notNull().default('pending'),
+    pitch: text('pitch').notNull().default(''),
+    reviewedById: uuid('reviewed_by_id').references(() => users.id),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    reviewNote: text('review_note'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // One live application (pending or approved) per player.
+    uniqueIndex('organizer_applications_live_uq')
+      .on(t.userId)
+      .where(sql`${t.status} IN ('pending', 'approved')`),
+    index('organizer_applications_status_idx').on(t.status, t.createdAt),
+  ],
 );

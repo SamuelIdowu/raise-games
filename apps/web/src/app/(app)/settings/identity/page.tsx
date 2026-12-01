@@ -2,7 +2,16 @@
 
 import { useEffect, useState } from 'react';
 import { ApiError, kycApi, type KycStatus } from '@raise/api-client';
-import { Banner, Button, ButtonLink, Card, PageHeader, StatusChip } from '@/components/ui';
+import {
+  Banner,
+  Button,
+  ButtonLink,
+  Card,
+  Input,
+  PageHeader,
+  Select,
+  StatusChip,
+} from '@/components/ui';
 
 const TIER_LABEL: Record<string, string> = {
   tier0_unverified: 'Not verified',
@@ -11,17 +20,30 @@ const TIER_LABEL: Record<string, string> = {
   tier3_kyc_plus: 'Fully verified',
 };
 
+const ID_TYPES = [
+  { value: 'bvn', label: 'BVN (Bank Verification Number)' },
+  { value: 'nin', label: 'NIN (National Identity Number)' },
+];
+
 /**
- * Sprint 20: the player's identity check. A verified identity opens deposits, higher stake
- * limits and withdrawals; the legal name on it must match the bank account money goes to.
+ * Sprint 20/23: the player's identity check. The player enters a BVN or NIN with their
+ * legal name and date of birth; the provider (Monnify) matches them at once. A verified
+ * identity opens deposits, higher stake limits and withdrawals, and its legal name must
+ * match the bank accounts money goes to.
  */
 export default function IdentityPage() {
   const [status, setStatus] = useState<KycStatus | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reason, setReason] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [idType, setIdType] = useState<'bvn' | 'nin'>('bvn');
+  const [idNumber, setIdNumber] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const [dateOfBirth, setDateOfBirth] = useState('');
 
-  const load = () =>
+  useEffect(() => {
     kycApi
       .status()
       .then((s) => {
@@ -32,19 +54,31 @@ export default function IdentityPage() {
         if (e instanceof ApiError && e.status === 404) setUnavailable(true);
         else setError(e instanceof Error ? e.message : 'Could not load your identity status.');
       });
-  useEffect(() => {
-    void load();
   }, []);
 
-  const start = async () => {
+  const valid =
+    /^\d{11}$/.test(idNumber) &&
+    firstName.trim().length >= 2 &&
+    lastName.trim().length >= 2 &&
+    /^\d{4}-\d{2}-\d{2}$/.test(dateOfBirth);
+
+  const submit = async () => {
     setBusy(true);
     setError(null);
+    setReason(null);
     try {
-      const s = await kycApi.start('tier2');
-      setStatus(s);
-      if (s.session?.url) window.location.assign(s.session.url);
+      const r = await kycApi.verify({
+        idType,
+        idNumber,
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        dateOfBirth,
+      });
+      setStatus(r);
+      setReason(r.reason);
+      if (r.kycStatus === 'verified') setIdNumber('');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not start the check.');
+      setError(e instanceof Error ? e.message : 'Could not check your identity.');
     } finally {
       setBusy(false);
     }
@@ -52,7 +86,6 @@ export default function IdentityPage() {
 
   const verified = status?.kycStatus === 'verified';
   const ageRejected = status?.ageVerificationStatus === 'rejected';
-  const inProgress = status?.session?.status === 'started';
   return (
     <div className="mx-auto flex w-full max-w-[640px] flex-col gap-4">
       <PageHeader eyebrow="Your account" title="Verify your identity" />
@@ -76,7 +109,6 @@ export default function IdentityPage() {
               variant={verified ? 'win' : 'neutral'}
               icon={verified ? 'check' : undefined}
             />
-            {inProgress ? <StatusChip label="Check in progress" variant="accent" /> : null}
             {status.kycStatus === 'rejected' && !ageRejected ? (
               <StatusChip label="Last check failed" variant="dispute" />
             ) : null}
@@ -95,30 +127,63 @@ export default function IdentityPage() {
           ) : (
             <>
               <p className="text-body text-fg">
-                To deposit, stake money or withdraw, we need to confirm who you are. You will need
-                your BVN or NIN and a selfie. It takes a few minutes.
+                To deposit, stake money or withdraw, we confirm who you are with your BVN or NIN. It
+                takes a few seconds.
               </p>
               <ul className="list-disc pl-5 text-body-sm text-fg-muted">
-                <li>Your details go to our verification partner, not to other players.</li>
-                <li>Use your legal name: withdrawals only go to bank accounts in that name.</li>
+                <li>
+                  Your number is checked with our payment partner and stored encrypted. Other
+                  players never see it.
+                </li>
+                <li>Use your legal name exactly as on your bank or NIN record.</li>
                 <li>You must be at least 18.</li>
               </ul>
-              {inProgress ? (
-                <p className="text-body-sm text-fg-muted">
-                  We will tell you as soon as the result is in.
-                  {status.session?.url ? ' You can reopen the check below.' : ''}
-                </p>
-              ) : null}
-              <div>
-                {inProgress && status.session?.url ? (
-                  <Button onClick={() => window.location.assign(status.session!.url!)}>
-                    Continue the check
+              {reason ? <Banner variant="needs-action">{reason}</Banner> : null}
+              <div className="flex flex-col gap-3">
+                <Select
+                  label="ID type"
+                  value={idType}
+                  onChange={(v) => setIdType(v as 'bvn' | 'nin')}
+                  options={ID_TYPES}
+                />
+                <Input
+                  label={idType === 'bvn' ? 'BVN' : 'NIN'}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  maxLength={11}
+                  value={idNumber}
+                  onChange={(e) => setIdNumber(e.target.value.replace(/\D/g, ''))}
+                  helper="11 digits. Dial *565*0# to get your BVN."
+                />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Input
+                    label="First name"
+                    autoComplete="given-name"
+                    value={firstName}
+                    maxLength={60}
+                    onChange={(e) => setFirstName(e.target.value)}
+                  />
+                  <Input
+                    label="Last name"
+                    autoComplete="family-name"
+                    value={lastName}
+                    maxLength={60}
+                    onChange={(e) => setLastName(e.target.value)}
+                  />
+                </div>
+                <Input
+                  label="Date of birth"
+                  type="date"
+                  autoComplete="bday"
+                  value={dateOfBirth}
+                  onChange={(e) => setDateOfBirth(e.target.value)}
+                />
+                <div>
+                  <Button loading={busy} disabled={!valid} onClick={() => void submit()}>
+                    Verify my identity
                   </Button>
-                ) : (
-                  <Button loading={busy} disabled={inProgress} onClick={() => void start()}>
-                    {status.kycStatus === 'rejected' ? 'Try again' : 'Start verification'}
-                  </Button>
-                )}
+                </div>
+                <p className="text-caption text-fg-muted">You can try up to 3 times a day.</p>
               </div>
             </>
           )}

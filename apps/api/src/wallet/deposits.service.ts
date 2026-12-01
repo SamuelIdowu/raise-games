@@ -1,7 +1,9 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { and, eq } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+import { env } from '../config/env.instance';
 import { db, schema } from '../db/client';
+import { open, secretBoxKey } from '../shared/secret-box';
 import { ProviderRegistry } from './provider.registry';
 import { KYC_TIERS_FOR_WITHDRAWAL } from './withdrawals.rules';
 
@@ -56,6 +58,12 @@ export class DepositsService {
     const existing = await this.find(userId, provider.name, currency);
     if (existing) return existing;
 
+    // Sprint 23: the verified BVN/NIN (CBN rule for reserved accounts), decrypted only here.
+    const [identity] = await db
+      .select({ idType: schema.kycIdentities.idType, enc: schema.kycIdentities.idNumberEnc })
+      .from(schema.kycIdentities)
+      .where(eq(schema.kycIdentities.userId, userId));
+    const idNumber = identity ? open(secretBoxKey(env), identity.enc) : null;
     const reference = `raise-${userId}-${currency}`;
     const created = await provider.createDepositChannel({
       reference,
@@ -63,6 +71,7 @@ export class DepositsService {
       currency,
       accountName: u.verifiedName ?? u.displayName ?? 'RAISE player',
       ...(u.email && u.emailVerifiedAt ? { customerEmail: u.email } : {}),
+      ...(identity && idNumber ? { [identity.idType]: idNumber } : {}),
     });
     await db
       .insert(schema.depositChannels)

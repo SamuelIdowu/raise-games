@@ -23,6 +23,7 @@ import { DmModule } from './dm/dm.module';
 import { BetaModule } from './beta/beta.module';
 import { ReportsModule } from './reports/reports.module';
 import { RealtimeModule } from './realtime/realtime.module';
+import { TournamentsModule } from './tournaments/tournaments.module';
 import { HealthController } from './health/health.controller';
 import { env } from './config/env.instance';
 import { appExceptionFilterFactory } from './shared/global-exception.filter';
@@ -67,6 +68,7 @@ import { ObservabilityModule } from './observability/observability.module';
     ModerationModule,
     NotificationsModule,
     WalletModule,
+    TournamentsModule,
     KycModule,
     RetentionModule,
     OpsModule,

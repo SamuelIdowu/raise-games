@@ -8,10 +8,11 @@ import {
 } from '@nestjs/common';
 import { and, eq, gte, inArray, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
+import type { AuthedUser } from '../auth/jwt-auth.guard';
 import { db, schema } from '../db/client';
 import type { Tx } from '../db/tx';
 import { disputeRuledEventSchema } from '../disputes/dispute-events';
-import { type HeldStake, winningsOf } from '../ledger/ledger.math';
+import { type HeldStake, providerFeeLegs, winningsOf } from '../ledger/ledger.math';
 import { LedgerService } from '../ledger/ledger.service';
 import { getStanding } from '../moderation/standing';
 import type { OutboxEvent } from '../realtime/outbox-relay';
@@ -801,13 +802,89 @@ export class WalletService {
    * stored as failed (reconciliation reports it) instead of being refused, because the
    * money has already moved and the provider would only resend it.
    */
+  /**
+   * Sprint 23: money that arrived for no known deposit account, assigned to a player by an
+   * admin after checking the bank details. Credited exactly as the callback would have been
+   * (same idempotency key and reference), so reconciliation then treats it as applied.
+   */
+  async assignUnmatchedDeposit(
+    me: AuthedUser,
+    webhookRowId: string,
+    userId: string,
+    note: string,
+  ): Promise<{ status: string }> {
+    if (me.role !== 'admin') throw new ForbiddenException('Admins only');
+    return db.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(schema.providerWebhookEvents)
+        .where(eq(schema.providerWebhookEvents.id, webhookRowId))
+        .for('update');
+      if (!row) throw new NotFoundException();
+      if (row.outcome !== 'failed: unmatched deposit') {
+        throw new ConflictException('This callback is not an unmatched deposit.');
+      }
+      const event = this.providers.byName(row.provider).reparseCallback(row.payload);
+      if (event.kind !== 'deposit') throw new ConflictException('This callback is not a deposit.');
+      const [player] = await tx
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.id, userId));
+      if (!player) throw new NotFoundException('Player not found');
+      const outcome = await this.applyDeposit(tx, row.provider, row.eventId, event, userId);
+      await tx
+        .update(schema.providerWebhookEvents)
+        .set({ outcome, processedAt: new Date() })
+        .where(eq(schema.providerWebhookEvents.id, row.id));
+      await tx.insert(schema.auditLog).values({
+        id: uuidv7(),
+        actorId: me.sub,
+        action: 'wallet.unmatched_deposit_assigned',
+        objectType: 'provider_webhook_event',
+        objectId: row.id,
+        before: { outcome: row.outcome },
+        after: { userId, amountMinor: event.amountMinor, currency: event.currency, note },
+      });
+      return { status: outcome };
+    });
+  }
+
+  /** Sprint 23: callbacks for money nobody could be matched to, oldest first. */
+  async unmatchedDeposits(me: AuthedUser) {
+    if (me.role !== 'admin') throw new ForbiddenException('Admins only');
+    const rows = await db
+      .select()
+      .from(schema.providerWebhookEvents)
+      .where(eq(schema.providerWebhookEvents.outcome, 'failed: unmatched deposit'))
+      .orderBy(schema.providerWebhookEvents.receivedAt)
+      .limit(200);
+    return rows.map((r) => {
+      let event: ProviderCallback | null = null;
+      try {
+        event = this.providers.byName(r.provider).reparseCallback(r.payload);
+      } catch {
+        event = null;
+      }
+      return {
+        id: r.id,
+        provider: r.provider,
+        eventId: r.eventId,
+        receivedAt: r.receivedAt.toISOString(),
+        amountMinor: event?.kind === 'deposit' ? event.amountMinor : null,
+        currency: event?.kind === 'deposit' ? event.currency : null,
+        channelReference: event?.kind === 'deposit' ? (event.channelReference ?? null) : null,
+      };
+    });
+  }
+
   private async applyDeposit(
     tx: Tx,
     providerName: string,
     eventId: string,
     e: Extract<ProviderCallback, { kind: 'deposit' }>,
+    assignTo?: string,
   ): Promise<string> {
-    let userId = e.userId ?? null;
+    let userId = assignTo ?? e.userId ?? null;
     if (!userId && e.channelReference) {
       const [channel] = await tx
         .select({ userId: schema.depositChannels.userId })
@@ -843,6 +920,20 @@ export class WalletService {
       },
       tx,
     );
+    // Sprint 23: the player is credited the full amount they sent; what the provider kept
+    // is a platform cost, booked so the clearing account still equals the provider's balance.
+    if (e.feeMinor && e.feeMinor > 0) {
+      await this.ledger.post(
+        {
+          idempotencyKey: `provider-fee:${providerName}:${eventId}`,
+          kind: 'provider_fee',
+          currency: e.currency,
+          legs: providerFeeLegs(providerName, e.feeMinor),
+          reference: { type: 'provider_event', id: eventId },
+        },
+        tx,
+      );
+    }
     // Sprint 20: money that arrives past the player's own deposit limit cannot be refused
     // (it has already moved), so it is credited and flagged for the moderation team.
     const passed = (await this.depositSpend(userId, e.currency, new Date(), tx)).find(

@@ -13,6 +13,7 @@ import { useSidebarCollapsed } from './sidebar-state';
 import { Logo } from './TopNav';
 
 const SECONDARY: ReadonlyArray<{ href: string; label: string; icon: IconName }> = [
+  { href: '/tournaments', label: 'Tournaments', icon: 'star' },
   { href: '/leaderboard', label: 'Leaderboard', icon: 'medal' },
   { href: '/settings', label: 'Settings', icon: 'settings' },
   { href: '/feedback', label: 'Send feedback', icon: 'flag' },

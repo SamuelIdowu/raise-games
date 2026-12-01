@@ -10,20 +10,23 @@ import { LedgerBackedAdapter } from '../ledger-backed.adapter';
 import type {
   CallbackHeaders,
   DisburseResult,
+  ProviderCallback,
   VerifiedCallback,
   WalletProviderPort,
 } from '../wallet-provider.port';
+import { MonnifyClient, MonnifyRejection } from './monnify.client';
 import {
   MONNIFY,
   MONNIFY_PATHS,
   MONNIFY_SIGNATURE_HEADER,
   mapTransferStatus,
   minorToNaira,
-  monnifyResponse,
   nairaToMinor,
   parseMonnifyEvent,
   verifyMonnifySignature,
 } from './monnify.mapping';
+
+export { MonnifyRejection };
 
 export interface MonnifyConfig {
   baseUrl: string;
@@ -34,19 +37,6 @@ export interface MonnifyConfig {
   walletAccount: string;
 }
 
-/** Monnify answered and said no (a definite outcome), as opposed to a network failure. */
-export class MonnifyRejection extends Error {
-  constructor(
-    message: string,
-    readonly httpStatus: number,
-    readonly responseCode: string | undefined,
-  ) {
-    super(message);
-    this.name = 'MonnifyRejection';
-  }
-}
-
-const TIMEOUT_MS = 15_000;
 const BANKS_TTL_MS = 6 * 3_600_000;
 
 const reservedAccount = z.object({
@@ -79,15 +69,17 @@ const reservedAccount = z.object({
 export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProviderPort {
   readonly name = MONNIFY;
   private readonly logger = new Logger('MonnifyAdapter');
-  private token: { value: string; expiresAt: number } | null = null;
   private banks: { at: number; list: Array<{ code: string; name: string }> } | null = null;
+
+  private readonly client: MonnifyClient;
 
   constructor(
     ledger: LedgerService,
     private readonly config: MonnifyConfig,
-    private readonly fetchImpl: typeof fetch = fetch,
+    fetchImpl: typeof fetch = fetch,
   ) {
     super(ledger);
+    this.client = new MonnifyClient(config, fetchImpl);
   }
 
   // ---------------------------------------------------------------- webhooks
@@ -109,6 +101,10 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
     }
   }
 
+  reparseCallback(payload: unknown): ProviderCallback {
+    return parseMonnifyEvent(payload, JSON.stringify(payload)).event;
+  }
+
   // ---------------------------------------------------------------- money in
 
   async createDepositChannel(input: {
@@ -123,13 +119,13 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
     // Idempotent: an account already reserved under this reference is returned as is.
     try {
       return this.toChannel(
-        await this.call('GET', MONNIFY_PATHS.reservedAccount(input.reference)),
+        await this.client.call('GET', MONNIFY_PATHS.reservedAccount(input.reference)),
         input.accountName,
       );
     } catch (error) {
       if (!(error instanceof MonnifyRejection)) throw error;
     }
-    const body = await this.call('POST', MONNIFY_PATHS.reserveAccount, {
+    const body = await this.client.call('POST', MONNIFY_PATHS.reserveAccount, {
       accountReference: input.reference,
       accountName: input.accountName,
       currencyCode: input.currency,
@@ -158,7 +154,7 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
   async resolveBankAccount(input: { bankCode: string; accountNumber: string }) {
     let raw: unknown;
     try {
-      raw = await this.call(
+      raw = await this.client.call(
         'GET',
         MONNIFY_PATHS.validateAccount(input.accountNumber, input.bankCode),
       );
@@ -187,7 +183,7 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
   }): Promise<DisburseResult> {
     let body: unknown;
     try {
-      body = await this.call('POST', MONNIFY_PATHS.disburse, {
+      body = await this.client.call('POST', MONNIFY_PATHS.disburse, {
         amount: minorToNaira(input.amountMinor),
         reference: input.reference,
         narration: input.narration,
@@ -211,12 +207,15 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
         reference: z.string().optional(),
         transactionReference: z.string().optional(),
         transactionDescription: z.string().optional(),
+        // Confirmed in the sandbox: the transfer fee in naira.
+        totalFee: z.union([z.number(), z.string()]).optional(),
       })
       .parse(body ?? {});
     return mapTransferStatus(
       r.status,
       r.transactionReference ?? r.reference ?? input.reference,
       r.transactionDescription,
+      r.totalFee,
     );
   }
 
@@ -227,12 +226,15 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
           status: z.string().optional(),
           transactionReference: z.string().optional(),
           transactionDescription: z.string().optional(),
+          // Confirmed in the sandbox: the transfer fee in naira.
+          fee: z.union([z.number(), z.string()]).optional(),
         })
-        .parse(await this.call('GET', MONNIFY_PATHS.disbursementSummary(reference)));
+        .parse(await this.client.call('GET', MONNIFY_PATHS.disbursementSummary(reference)));
       return mapTransferStatus(
         r.status,
         r.transactionReference ?? reference,
         r.transactionDescription,
+        r.fee,
       );
     } catch (error) {
       if (error instanceof MonnifyRejection && error.httpStatus === 404)
@@ -245,7 +247,7 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
     if (this.banks && Date.now() - this.banks.at < BANKS_TTL_MS) return this.banks.list;
     const list = z
       .array(z.object({ code: z.string().min(1), name: z.string().min(1) }).passthrough())
-      .parse(await this.call('GET', MONNIFY_PATHS.banks))
+      .parse(await this.client.call('GET', MONNIFY_PATHS.banks))
       .map((b) => ({ code: b.code, name: b.name }))
       .sort((a, b) => a.name.localeCompare(b.name));
     this.banks = { at: Date.now(), list };
@@ -256,57 +258,7 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
     if (currency !== 'NGN') return 0;
     const r = z
       .object({ availableBalance: z.union([z.number(), z.string()]) })
-      .parse(await this.call('GET', MONNIFY_PATHS.walletBalance(this.config.walletAccount)));
+      .parse(await this.client.call('GET', MONNIFY_PATHS.walletBalance(this.config.walletAccount)));
     return nairaToMinor(r.availableBalance);
-  }
-
-  // ---------------------------------------------------------------- HTTP
-
-  private async accessToken(): Promise<string> {
-    if (this.token && this.token.expiresAt > Date.now() + 60_000) return this.token.value;
-    const basic = Buffer.from(`${this.config.apiKey}:${this.config.secretKey}`).toString('base64');
-    const body = z
-      .object({ accessToken: z.string().min(1), expiresIn: z.number().positive() })
-      .parse(await this.request('POST', MONNIFY_PATHS.login, undefined, `Basic ${basic}`));
-    this.token = { value: body.accessToken, expiresAt: Date.now() + body.expiresIn * 1000 };
-    return body.accessToken;
-  }
-
-  private async call(method: 'GET' | 'POST', path: string, payload?: unknown): Promise<unknown> {
-    return this.request(method, path, payload, `Bearer ${await this.accessToken()}`);
-  }
-
-  /** One request; returns `responseBody`. Throws MonnifyRejection when Monnify says no. */
-  private async request(
-    method: 'GET' | 'POST',
-    path: string,
-    payload: unknown,
-    authorization: string,
-  ): Promise<unknown> {
-    const res = await this.fetchImpl(`${this.config.baseUrl.replace(/\/$/, '')}${path}`, {
-      method,
-      headers: {
-        Authorization: authorization,
-        Accept: 'application/json',
-        ...(payload === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
-      body: payload === undefined ? undefined : JSON.stringify(payload),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (res.status >= 500) {
-      throw new Error(`Monnify ${method} ${path.split('?')[0]} failed with HTTP ${res.status}`);
-    }
-    const parsed = monnifyResponse.safeParse(await res.json().catch(() => null));
-    if (!parsed.success) {
-      throw new Error(`Monnify ${method} ${path.split('?')[0]}: unexpected response`);
-    }
-    if (!parsed.data.requestSuccessful || res.status >= 400) {
-      throw new MonnifyRejection(
-        parsed.data.responseMessage ?? `Monnify refused the request (HTTP ${res.status})`,
-        res.status >= 400 ? res.status : 400,
-        parsed.data.responseCode,
-      );
-    }
-    return parsed.data.responseBody;
   }
 }

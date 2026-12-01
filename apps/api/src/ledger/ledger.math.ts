@@ -18,6 +18,12 @@ export type AccountType =
   | 'user_pending'
   | 'user_withdrawing'
   | 'platform_fee'
+  /**
+   * Sprint 23: what providers keep as fees (collection and transfer fees). It may go
+   * negative: its balance is the platform's running cost, booked against the clearing
+   * account so the books always equal what the provider actually holds.
+   */
+  | 'platform_expense'
   | 'provider_clearing';
 
 export const USER_ACCOUNT_TYPES = [
@@ -41,7 +47,8 @@ export type TransactionKind =
   | 'withdrawal_request'
   | 'withdrawal_return'
   | 'reversal'
-  | 'adjustment';
+  | 'adjustment'
+  | 'provider_fee';
 
 /** A logical account; the service resolves it to a row (creating it on first use). */
 export interface AccountKey {
@@ -79,6 +86,8 @@ export function accountRef(key: AccountKey): string {
       return `user:${key.owner}:withdrawing`;
     case 'platform_fee':
       return 'platform:fees';
+    case 'platform_expense':
+      return 'platform:provider_fees';
     case 'provider_clearing':
       return `provider:${key.owner}:clearing`;
   }
@@ -86,7 +95,7 @@ export function accountRef(key: AccountKey): string {
 
 /** Clearing accounts mirror money outside the platform, so they may go negative. */
 export function allowsNegative(type: AccountType): boolean {
-  return type === 'provider_clearing';
+  return type === 'provider_clearing' || type === 'platform_expense';
 }
 
 /**
@@ -252,4 +261,16 @@ export function applyPosting(
   }
   for (const [k, v] of next) balances.set(k, v);
   return { ok: true };
+}
+
+/**
+ * Sprint 23: a fee the provider kept (e.g. ₦35 on a transfer, a percentage on a deposit).
+ * The money left the provider's balance without passing through any player account, so it
+ * is booked as a platform cost against the provider's clearing account.
+ */
+export function providerFeeLegs(provider: string, feeMinor: number): Leg[] {
+  return [
+    { account: { type: 'platform_expense' }, amountMinor: -feeMinor },
+    { account: { type: 'provider_clearing', owner: provider }, amountMinor: feeMinor },
+  ];
 }

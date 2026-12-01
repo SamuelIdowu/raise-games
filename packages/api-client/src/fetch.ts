@@ -1,4 +1,8 @@
-export const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
+/** The API origin, without a trailing slash: one would double the slash in every request (a 404). */
+export const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001').replace(
+  /\/+$/,
+  '',
+);
 
 function getAccessToken(): string | null {
   if (typeof window === 'undefined') return null;

@@ -175,6 +175,22 @@ export interface StakingInfo {
   limits: Array<{ period: 'daily' | 'weekly' | 'monthly'; limitMinor: number; usedMinor: number }>;
 }
 
+export interface ReconciliationReport {
+  ok: boolean;
+  checkedAt: string;
+  issues: Array<{ kind: string } & Record<string, unknown>>;
+}
+
+export interface UnmatchedDeposit {
+  id: string;
+  provider: string;
+  eventId: string;
+  receivedAt: string;
+  amountMinor: number | null;
+  currency: string | null;
+  channelReference: string | null;
+}
+
 export const walletApi = {
   staking: (currency = 'NGN') => apiFetch<StakingInfo>(`/me/wallet/staking${qs({ currency })}`),
   summary: (currency = 'NGN') => apiFetch<WalletSummary>(`/me/wallet${qs({ currency })}`),
@@ -228,6 +244,15 @@ export const adminWalletApi = {
   setWithdrawalLimit: (body: Omit<WithdrawalLimitRule, 'id' | 'version'>) =>
     send<WithdrawalLimitRule>('PUT', '/admin/wallet/withdrawal-limits', body),
 
+  /** Sprint 23: reconciliation on demand, and money that matched no deposit account. */
+  reconciliation: () => apiFetch<ReconciliationReport>('/admin/wallet/reconciliation'),
+  unmatchedDeposits: () => apiFetch<UnmatchedDeposit[]>('/admin/wallet/unmatched-deposits'),
+  assignUnmatched: (id: string, userId: string, note: string) =>
+    send<{ status: string }>('POST', `/admin/wallet/unmatched-deposits/${id}/assign`, {
+      userId,
+      note,
+    }),
+
   userWallet: (id: string, q: { currency?: string; cursor?: string; limit?: number } = {}) =>
     apiFetch<{ summary: WalletSummary; history: Page<WalletHistoryItem> }>(
       `/admin/wallet/users/${id}${qs(q)}`,
@@ -271,6 +296,15 @@ export interface LimitsView {
 export const kycApi = {
   status: () => apiFetch<KycStatus>('/me/kyc'),
   start: (level: 'tier2' | 'tier3' = 'tier2') => send<KycStatus>('POST', '/me/kyc', { level }),
+  /** Sprint 23: an immediate BVN/NIN check (Monnify). `reason` explains a failed check. */
+  verify: (body: {
+    idType: 'bvn' | 'nin';
+    idNumber: string;
+    firstName: string;
+    lastName: string;
+    dateOfBirth: string;
+    level?: 'tier2' | 'tier3';
+  }) => send<KycStatus & { reason: string | null }>('POST', '/me/kyc/verify', body),
 };
 
 /** Responsible-gaming limits (404 until `responsible_gaming_settings` is on). */

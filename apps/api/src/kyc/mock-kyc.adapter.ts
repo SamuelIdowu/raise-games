@@ -1,7 +1,18 @@
-import { Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { z } from 'zod';
 import { SIGNATURE_HEADER, verifySignature } from '../wallet/webhook-signature';
-import type { KycCallback, KycProviderPort, KycSession } from './kyc-provider.port';
+import type {
+  KycCallback,
+  KycDecision,
+  KycProviderPort,
+  KycSession,
+  KycSubmission,
+} from './kyc-provider.port';
 
 const mockCallback = z.object({
   id: z.string().min(1).max(200),
@@ -52,5 +63,24 @@ export class MockKycAdapter implements KycProviderPort {
       ageVerified: parsed.data.ageVerified,
       verifiedName: parsed.data.verifiedName ?? null,
     };
+  }
+
+  /**
+   * Sprint 23: an immediate check for development, tests and staging. Any number passes
+   * except one ending in 0000 (a rejection to test with). Never in production: a real
+   * vendor must be configured there.
+   */
+  async verifyNow(input: KycSubmission): Promise<KycDecision> {
+    if (process.env.NODE_ENV === 'production') {
+      throw new ForbiddenException('Identity checks are not configured.');
+    }
+    if (input.idNumber.endsWith('0000')) {
+      return {
+        outcome: 'rejected',
+        verifiedName: null,
+        reason: `We could not verify that ${input.idType.toUpperCase()}. (Test number.)`,
+      };
+    }
+    return { outcome: 'verified', verifiedName: `${input.firstName} ${input.lastName}`.trim() };
   }
 }

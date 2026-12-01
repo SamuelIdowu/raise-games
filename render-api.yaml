@@ -14,8 +14,10 @@ services:
     dockerfilePath: ./apps/api/Dockerfile
     dockerContext: .
     # The free plan has no pre-deploy step, so migrations run before boot. The advisory lock
-    # makes a second, concurrent run wait.
+    # makes a second, concurrent run wait. start.js then syncs the game list from
+    # packages/game-configs/games.json (upserts only), so a new database has games to play.
     dockerCommand: node --require ./dist/instrument.js dist/start.js
+
     healthCheckPath: /health
     envVars:
       - key: NODE_ENV

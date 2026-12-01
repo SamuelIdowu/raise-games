@@ -1,6 +1,6 @@
 import { MetadataRoute } from 'next';
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://raise.ng';
+const siteUrl = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://raise.ng').replace(/\/+$/, '');
 
 /**
  * Crawlers get the public pages (see sitemap.ts) and nothing behind sign-in. Rules are path
@@ -20,6 +20,7 @@ const PRIVATE_PREFIXES = [
   '/messages',
   '/inbox',
   '/settings',
+  '/tournaments',
   '/wallet',
   '/feedback',
   '/design',

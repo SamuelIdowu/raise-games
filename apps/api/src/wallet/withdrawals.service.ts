@@ -15,6 +15,7 @@ import { env } from '../config/env.instance';
 import { db, schema } from '../db/client';
 import type { Tx } from '../db/tx';
 import {
+  providerFeeLegs,
   withdrawalPaidLegs,
   withdrawalRequestLegs,
   withdrawalReturnLegs,
@@ -422,11 +423,21 @@ export class WithdrawalsService {
           providerReference: result.providerReference,
         });
       } else if (result.status === 'paid') {
-        await this.markPaid(tx, row, { type: 'withdrawal', id: row.id }, result.providerReference);
+        await this.markPaid(
+          tx,
+          row,
+          { type: 'withdrawal', id: row.id },
+          result.providerReference,
+          result.feeMinor,
+        );
       } else {
         await tx
           .update(schema.withdrawals)
-          .set({ providerReference: result.providerReference, updatedAt: new Date() })
+          .set({
+            providerReference: result.providerReference,
+            ...(result.feeMinor !== undefined ? { providerFeeMinor: result.feeMinor } : {}),
+            updatedAt: new Date(),
+          })
           .where(eq(schema.withdrawals.id, row.id));
       }
     });
@@ -479,7 +490,13 @@ export class WithdrawalsService {
         );
         return `failed: paid while ${w.status}`;
       }
-      await this.markPaid(tx, w, { type: 'provider_event', id: eventId }, event.providerReference);
+      await this.markPaid(
+        tx,
+        w,
+        { type: 'provider_event', id: eventId },
+        event.providerReference,
+        event.feeMinor,
+      );
       return 'applied';
     }
     if (event.kind === 'withdrawal_reversed' && w.status === 'paid') {
@@ -549,7 +566,13 @@ export class WithdrawalsService {
           .for('update');
         if (!w || w.status !== 'processing') return;
         if (final.status === 'paid') {
-          await this.markPaid(tx, w, { type: 'withdrawal', id: w.id }, final.providerReference);
+          await this.markPaid(
+            tx,
+            w,
+            { type: 'withdrawal', id: w.id },
+            final.providerReference,
+            final.feeMinor,
+          );
         } else if (final.status === 'failed') {
           await this.move(tx, w, 'failed', null, { failureReason: final.reason });
         }
@@ -790,6 +813,7 @@ export class WithdrawalsService {
     w: WithdrawalRow,
     reference: { type: string; id: string },
     providerReference?: string | null,
+    feeMinor?: number,
   ) {
     const posted = await this.ledger.post(
       {
@@ -803,9 +827,24 @@ export class WithdrawalsService {
     );
     // failed → paid is not a normal move; a late provider "paid" is the one exception.
     const via = w.status === 'failed' ? { ...w, status: 'processing' } : w;
+    // Sprint 23: the provider's transfer fee is a platform cost, booked once with the payment.
+    const fee = feeMinor ?? w.providerFeeMinor ?? 0;
+    if (fee > 0) {
+      await this.ledger.post(
+        {
+          idempotencyKey: `provider-fee:withdrawal:${w.id}`,
+          kind: 'provider_fee',
+          currency: w.currency,
+          legs: providerFeeLegs(w.provider, fee),
+          reference: { type: 'withdrawal', id: w.id },
+        },
+        tx,
+      );
+    }
     await this.move(tx, via, 'paid', null, {
       settleTransactionId: posted.id,
       paidAt: new Date(),
+      providerFeeMinor: fee > 0 ? fee : w.providerFeeMinor,
       ...(providerReference ? { providerReference } : {}),
     });
   }

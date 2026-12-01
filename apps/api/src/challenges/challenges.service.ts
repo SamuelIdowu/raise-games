@@ -5,7 +5,21 @@ import {
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
-import { and, desc, eq, gt, gte, ilike, inArray, isNull, lt, lte, or, sql } from 'drizzle-orm';
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  gte,
+  ilike,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  or,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import { db, schema } from '../db/client';
 import { cursorSchemas, decodeCursor, encodeCursor } from '../shared/cursor';
 import { escapeLike } from '../shared/like';
@@ -25,6 +39,8 @@ export interface BoardResult {
 
 const NEEDS_ACTION_WINDOW_MS = 24 * 60 * 60 * 1000;
 const ACCEPTANCE_WINDOW_MS = 48 * 60 * 60 * 1000; // 48 hours
+const TOURNAMENT_MATCH_MESSAGE =
+  'This is a tournament match. Withdraw from the tournament instead, or report a no-show.';
 
 /** Group members for these challenges, with display names, keyed by challenge id. */
 async function groupsFor(challengeIds: string[]): Promise<Map<string, GroupMember[]>> {
@@ -77,7 +93,8 @@ export class ChallengesService {
     const now = new Date();
     const mine = query.mine === 'true';
     const cursor = decodeCursor(query.cursor, cursorSchemas.createdAtId);
-    const conditions = [];
+    // Stage 3: the hidden challenges behind tournament matches are never listed.
+    const conditions: (SQL | undefined)[] = [isNull(schema.challenges.competitionId)];
 
     if (query.game) conditions.push(eq(schema.games.key, query.game));
     if (mine) {
@@ -778,12 +795,14 @@ export class ChallengesService {
         status: schema.challenges.status,
         posterId: schema.challenges.posterId,
         targetPlayerId: schema.challenges.targetPlayerId,
+        competitionId: schema.challenges.competitionId,
       })
       .from(schema.challenges)
       .where(eq(schema.challenges.id, challengeId))
       .limit(1);
 
     if (!c) throw new NotFoundException('Challenge not found');
+    if (c.competitionId) throw new ConflictException(TOURNAMENT_MATCH_MESSAGE);
     if (c.posterId === userId) throw new BadRequestException('Cannot decline your own challenge');
     if (c.targetPlayerId && c.targetPlayerId !== userId)
       throw new ForbiddenException('Not authorized');
@@ -873,12 +892,14 @@ export class ChallengesService {
         id: schema.challenges.id,
         status: schema.challenges.status,
         posterId: schema.challenges.posterId,
+        competitionId: schema.challenges.competitionId,
       })
       .from(schema.challenges)
       .where(eq(schema.challenges.id, challengeId))
       .limit(1);
 
     if (!c) throw new NotFoundException('Challenge not found');
+    if (c.competitionId) throw new ConflictException(TOURNAMENT_MATCH_MESSAGE);
     if (c.posterId !== userId) throw new ForbiddenException('Only the poster can cancel');
     if (c.status === 'cancelled') return; // retried cancel
     if (c.status !== 'open' && c.status !== 'accepted') {
