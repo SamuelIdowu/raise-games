@@ -447,6 +447,36 @@ describe('Sprint 19 - deposits, withdrawals and money settings', () => {
       expect(await bal(u, 'user_withdrawing')).toBe(10_000);
     });
 
+    it('give-up asks the provider first: in progress is refused, paid is booked as paid', async () => {
+      const u = await user('w_giveup_check');
+      await deposit(u, 30_000);
+      const d = await bankAccount(u);
+
+      // Marked failed here, but the provider still shows the transfer in progress.
+      const w1 = await withdraw(u, d.id, 10_000);
+      await webhook('withdrawal.failed', { withdrawalId: w1.id, reason: 'timeout' });
+      mockProviderControls.setTransferStatus(w1.id, {
+        status: 'processing',
+        providerReference: `mock-${w1.id}`,
+      });
+      await expect(withdrawals.giveUp(admin1, w1.id, 'give up')).rejects.toMatchObject({
+        status: 409,
+      });
+      expect(await bal(u, 'user_withdrawing')).toBe(10_000);
+
+      // Marked failed here, but the provider actually paid it: booked as paid, not returned.
+      const w2 = await withdraw(u, d.id, 10_000);
+      await webhook('withdrawal.failed', { withdrawalId: w2.id, reason: 'timeout' });
+      mockProviderControls.setTransferStatus(w2.id, {
+        status: 'paid',
+        providerReference: `mock-${w2.id}`,
+      });
+      const given = await withdrawals.giveUp(admin1, w2.id, 'give up');
+      expect(given.status).toBe('paid');
+      expect(await bal(u, 'user_available')).toBe(10_000);
+      expect(await bal(u, 'user_withdrawing')).toBe(10_000); // only w1 left in flight
+    });
+
     it('a bank account with a withdrawal in flight cannot be removed', async () => {
       const u = await user('w_rm');
       await deposit(u, 10_000);

@@ -508,12 +508,23 @@ describe('Sprint 18 - wallet core', () => {
       }
     });
 
-    it('the endpoints are hidden (404) until wallet_ui is on for the player state', async () => {
+    it('the endpoints are hidden (404) while wallet_ui is off for the player state', async () => {
       const a = await player('fl_a');
       const ctl = moduleRef.get(WalletAccountController);
       const user = { sub: a } as Parameters<WalletAccountController['summary']>[0];
+      // Migration 0030 turns the wallet on everywhere; a state row overrides the default.
+      await flag('wallet_ui', false);
       await expect(ctl.summary(user, { currency: CUR })).rejects.toMatchObject({ status: 404 });
-      await flag('wallet_ui', true);
+      await db
+        .update(schema.featureFlags)
+        .set({ enabled: true })
+        .where(
+          and(
+            eq(schema.featureFlags.key, 'wallet_ui'),
+            eq(schema.featureFlags.jurisdiction, STATE),
+          ),
+        );
+      flags.invalidate();
       await expect(ctl.summary(user, { currency: CUR })).resolves.toMatchObject({
         availableMinor: 0,
       });
