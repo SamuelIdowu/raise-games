@@ -173,10 +173,21 @@ describe('Sprint 20 - KYC and responsible gaming', () => {
   }, 60_000);
 
   describe('identity checks', () => {
-    it('are hidden until wallet_ui is on for the player state', async () => {
+    it('are hidden while wallet_ui is off for the player state', async () => {
       const u = await user('k_flag');
       const ctl = moduleRef.get(KycController);
-      await expect(ctl.status(me(u))).rejects.toMatchObject({ status: 404 });
+      // Migration 0030 turns the wallet on everywhere; a state row overrides the default.
+      const id = uuidv7();
+      await db
+        .insert(schema.featureFlags)
+        .values({ id, key: 'wallet_ui', stage: '1', jurisdiction: STATE, enabled: false });
+      flags.invalidate();
+      try {
+        await expect(ctl.status(me(u))).rejects.toMatchObject({ status: 404 });
+      } finally {
+        await db.delete(schema.featureFlags).where(eq(schema.featureFlags.id, id));
+        flags.invalidate();
+      }
     });
 
     it('start → signed callback raises the tier, records the name and re-checks bank names', async () => {
