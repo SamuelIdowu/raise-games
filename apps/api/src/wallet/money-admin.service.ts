@@ -9,6 +9,9 @@ import { v7 as uuidv7 } from 'uuid';
 import type { AuthedUser } from '../auth/jwt-auth.guard';
 import { db, schema } from '../db/client';
 import type { Tx } from '../db/tx';
+import { treasuryTransferLegs } from '../ledger/ledger.math';
+import { LedgerService } from '../ledger/ledger.service';
+import { ProviderRegistry } from './provider.registry';
 
 export interface StakeBand {
   label: string;
@@ -44,6 +47,61 @@ export interface WithdrawalLimitInput {
  */
 @Injectable()
 export class MoneyAdminService {
+  constructor(
+    private readonly ledger: LedgerService,
+    private readonly providers: ProviderRegistry,
+  ) {}
+
+  // ---------------------------------------------------------------- wallet transfers
+
+  /**
+   * Record money the platform itself moved between its bank and a provider wallet: 'in'
+   * when it funded the wallet, 'out' when it took money out (e.g. fees earned). Without
+   * this the wallet balance and the books drift apart and reconciliation reports it.
+   * Idempotent on the bank reference: the same transfer recorded twice books once.
+   */
+  async recordWalletTransfer(
+    me: AuthedUser,
+    input: {
+      provider: string;
+      currency: string;
+      direction: 'in' | 'out';
+      amountMinor: number;
+      bankReference: string;
+      note: string;
+    },
+  ) {
+    assertAdmin(me);
+    try {
+      this.providers.byName(input.provider);
+    } catch {
+      throw new NotFoundException('No such payment provider');
+    }
+    return db.transaction(async (tx) => {
+      const posted = await this.ledger.post(
+        {
+          idempotencyKey: `treasury:${input.provider}:${input.bankReference}`,
+          kind: 'treasury_transfer',
+          currency: input.currency,
+          legs: treasuryTransferLegs(input.provider, input.amountMinor, input.direction),
+          reference: { type: 'treasury_transfer', id: input.bankReference },
+        },
+        tx,
+      );
+      if (!posted.replayed) {
+        await audit(tx, me.sub, 'wallet.treasury_transfer', 'ledger_transaction', posted.id, null, {
+          provider: input.provider,
+          currency: input.currency,
+          direction: input.direction,
+          amountMinor: input.amountMinor,
+          bankReference: input.bankReference,
+          note: input.note,
+        });
+      }
+      return { transactionId: posted.id, replayed: posted.replayed };
+    });
+  }
+
   // ---------------------------------------------------------------- fee schedules
 
   async listFeeSchedules(me: AuthedUser, currency?: string) {

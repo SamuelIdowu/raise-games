@@ -15,6 +15,7 @@ import {
   LedgerRuleError,
   accountRef,
   allowsNegative,
+  isProviderAccount,
   isUserAccount,
   normalisePosting,
   requestHash,
@@ -311,6 +312,6 @@ export class LedgerService {
 
 function keyFromRow(type: AccountKey['type'], ownerId: string | null, ref: string): AccountKey {
   if (isUserAccount(type)) return { type, owner: ownerId! };
-  if (type === 'provider_clearing') return { type, owner: ref.split(':')[1] };
+  if (isProviderAccount(type)) return { type, owner: ref.split(':')[1] };
   return { type };
 }

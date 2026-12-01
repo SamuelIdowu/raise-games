@@ -271,21 +271,120 @@ describe('Sprint 22 - provider status, reversals and reconciliation', () => {
     );
     expect(issues).toEqual([]); // the mock's balance mirrors its clearing account exactly
 
-    // A provider that disagrees is reported with both figures.
+    // A provider that disagrees is reported with both figures: more than the books is never
+    // right; less is right only by up to the withdrawals still in flight.
     const registry = moduleRef.get(ProviderRegistry);
     const mock = registry.mockProvider;
     const original = mock.walletBalance.bind(mock);
-    mock.walletBalance = async (c: string) => (await original(c)) - 150;
-    try {
-      const drift = (await reconciliation.providerBalances()).find(
+    const mismatch = async () =>
+      (await reconciliation.providerBalances()).find(
         (i) => i.kind === 'provider_balance_mismatch' && i.currency === CUR,
-      );
-      expect(drift).toMatchObject({ provider: 'mock' });
-      const d = drift as { ledgerMinor: number; providerMinor: number };
-      expect(d.ledgerMinor - d.providerMinor).toBe(150);
+      ) as { provider: string; ledgerMinor: number; providerMinor: number; inFlightMinor: number };
+    try {
+      mock.walletBalance = async (c: string) => (await original(c)) + 150;
+      const over = await mismatch();
+      expect(over).toMatchObject({ provider: 'mock' });
+      expect(over.providerMinor - over.ledgerMinor).toBe(150);
+
+      // Earlier tests left withdrawals in processing: up to that much short is fine.
+      const { rows } = await db.execute<{ total: string }>(sql`
+        SELECT coalesce(sum(amount_minor + coalesce(provider_fee_minor, 10000)), 0)::text AS total
+        FROM withdrawals WHERE provider = 'mock' AND currency = ${CUR} AND status = 'processing'`);
+      const inFlight = Number(rows[0]!.total);
+      expect(inFlight).toBeGreaterThan(0);
+      mock.walletBalance = async (c: string) => (await original(c)) - inFlight;
+      expect(await mismatch()).toBeUndefined();
+      mock.walletBalance = async (c: string) => (await original(c)) - inFlight - 1;
+      expect((await mismatch()).inFlightMinor).toBe(inFlight);
     } finally {
       mock.walletBalance = original;
     }
+  });
+
+  it('deposits wait for settlement; the settlement moves them to the wallet or the bank', async () => {
+    const u = await user();
+    const adminId = await user('admin');
+    const admin = { sub: adminId, sid: 's', role: 'admin' } as AuthedUser;
+    const clearing = () => ledger.balance({ type: 'provider_clearing', owner: 'mock' }, CUR);
+    const settling = () => ledger.balance({ type: 'provider_settlement', owner: 'mock' }, CUR);
+    const treasury = () => ledger.balance({ type: 'platform_treasury' }, CUR);
+
+    mockProviderControls.settleCollectionsLater(true);
+    try {
+      const [c0, s0, t0] = [await clearing(), await settling(), await treasury()];
+      // ₦100 paid in, ₦1.50 kept by the provider: the player gets ₦100, ₦98.50 waits.
+      await webhook('deposit.succeeded', {
+        userId: u,
+        currency: CUR,
+        amountMinor: 10_000,
+        feeMinor: 150,
+      });
+      expect(await avail(u)).toBe(10_000);
+      expect(await clearing()).toBe(c0); // not in the wallet yet
+      expect(await settling()).toBe(s0 - 9_850);
+      // Inside the settlement window: nothing overdue.
+      const overdue = (await reconciliation.providerBalances()).filter(
+        (i) => i.kind === 'settlement_overdue' && i.currency === CUR,
+      );
+      expect(overdue).toEqual([]);
+
+      // Settled into the wallet: it now counts toward the wallet balance.
+      const settled = await webhook('settlement.completed', {
+        currency: CUR,
+        amountMinor: 9_850,
+        destination: 'wallet',
+      });
+      expect(settled.status).toBe('applied');
+      expect(await settling()).toBe(s0);
+      expect(await clearing()).toBe(c0 - 9_850);
+
+      // A settlement to the bank leaves the provider altogether.
+      await webhook('deposit.succeeded', { userId: u, currency: CUR, amountMinor: 5_000 });
+      await webhook('settlement.completed', {
+        currency: CUR,
+        amountMinor: 5_000,
+        destination: 'bank',
+      });
+      expect(await settling()).toBe(s0);
+      expect(await clearing()).toBe(c0 - 9_850);
+      expect(await treasury()).toBe(t0 - 5_000);
+    } finally {
+      mockProviderControls.settleCollectionsLater(false);
+    }
+
+    // The platform tops the wallet up by hand; the same bank reference books once.
+    const money = moduleRef.get(MoneyAdminService);
+    const ref = `TOPUP-${uuidv7().slice(-8)}`;
+    const before = await clearing();
+    const first = await money.recordWalletTransfer(admin, {
+      provider: 'mock',
+      currency: CUR,
+      direction: 'in',
+      amountMinor: 20_000,
+      bankReference: ref,
+      note: 'Fund withdrawals',
+    });
+    const again = await money.recordWalletTransfer(admin, {
+      provider: 'mock',
+      currency: CUR,
+      direction: 'in',
+      amountMinor: 20_000,
+      bankReference: ref,
+      note: 'Fund withdrawals',
+    });
+    expect(again).toEqual({ transactionId: first.transactionId, replayed: true });
+    expect(await clearing()).toBe(before - 20_000);
+    await expect(
+      money.recordWalletTransfer({ sub: u, sid: 's', role: 'player' } as AuthedUser, {
+        provider: 'mock',
+        currency: CUR,
+        direction: 'out',
+        amountMinor: 1,
+        bankReference: 'NOPE-1',
+        note: 'not an admin',
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect((await ledger.checkInvariants()).issues).toEqual([]);
   });
 
   it('the provider supplies the bank list', async () => {

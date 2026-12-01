@@ -31,6 +31,10 @@ export const MOCK_PROVIDER = 'mock';
 @Injectable()
 export class MockProviderAdapter extends LedgerBackedAdapter implements WalletProviderPort {
   readonly name = MOCK_PROVIDER;
+  /** Mock deposits are in its "wallet" at once, unless a test asks it to settle later. */
+  get settlesCollections(): boolean {
+    return mockSettlesLater.on;
+  }
 
   constructor(ledger: LedgerService) {
     super(ledger);
@@ -183,6 +187,7 @@ const paidData = z.object({
   feeMinor: z.number().int().positive().optional(),
 });
 const failedData = z.object({ withdrawalId: z.uuid(), reason: z.string().min(1).max(500) });
+const settlementData = z.object({ ...money, destination: z.enum(['wallet', 'bank']) });
 const reversedData = failedData;
 
 /** Throws (→ 401 malformed) when a known event type carries the wrong data. */
@@ -196,6 +201,8 @@ function toCallback(e: z.infer<typeof mockEvent>): ProviderCallback {
       return { kind: 'withdrawal_failed', ...failedData.parse(e.data) };
     case 'withdrawal.reversed':
       return { kind: 'withdrawal_reversed', ...reversedData.parse(e.data) };
+    case 'settlement.completed':
+      return { kind: 'settlement', ...settlementData.parse(e.data) };
     default:
       return { kind: 'ignored' };
   }
@@ -209,6 +216,8 @@ const mockTransfers = new Map<string, DisburseResult>();
 /** Two-factor approval: codes the next disbursements wait for, and codes still pending. */
 const mockAuthorizationCodes: string[] = [];
 const mockPendingCodes = new Map<string, string>();
+/** Tests: behave like Monnify, where deposits reach the wallet only at settlement. */
+const mockSettlesLater = { on: false };
 
 export const mockProviderControls = {
   setAccountName(bankCode: string, accountNumber: string, name: string) {
@@ -216,6 +225,10 @@ export const mockProviderControls = {
   },
   failNextDisburse(reason: string) {
     mockDisburseFailures.push(reason);
+  },
+  /** Deposits wait for a `settlement.completed` event before they reach the wallet. */
+  settleCollectionsLater(on: boolean) {
+    mockSettlesLater.on = on;
   },
   /** The next disbursement waits for this one-time code (two-factor approval). */
   requireAuthorizationNext(code: string) {

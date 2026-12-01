@@ -12,7 +12,13 @@ import type { AuthedUser } from '../auth/jwt-auth.guard';
 import { db, schema } from '../db/client';
 import type { Tx } from '../db/tx';
 import { disputeRuledEventSchema } from '../disputes/dispute-events';
-import { type HeldStake, providerFeeLegs, winningsOf } from '../ledger/ledger.math';
+import {
+  type HeldStake,
+  depositLegs,
+  providerFeeLegs,
+  settlementLegs,
+  winningsOf,
+} from '../ledger/ledger.math';
 import { LedgerService } from '../ledger/ledger.service';
 import { getStanding } from '../moderation/standing';
 import type { OutboxEvent } from '../realtime/outbox-relay';
@@ -792,6 +798,19 @@ export class WalletService {
       case 'withdrawal_failed':
       case 'withdrawal_reversed':
         return this.withdrawals.applyProviderResult(tx, verified.eventId, e);
+      case 'settlement':
+        // Collections leave "waiting for settlement" for the provider wallet or our bank.
+        await this.ledger.post(
+          {
+            idempotencyKey: `provider:${providerName}:${verified.eventId}`,
+            kind: 'settlement',
+            currency: e.currency,
+            legs: settlementLegs(providerName, e.amountMinor, e.destination),
+            reference: { type: 'provider_event', id: verified.eventId },
+          },
+          tx,
+        );
+        return 'applied';
       case 'ignored':
         return 'ignored';
     }
@@ -904,31 +923,30 @@ export class WalletService {
       );
       return 'failed: unmatched deposit';
     }
+    // A provider that settles collections later holds this money outside its wallet until
+    // its settlement callback; only then does it count toward the wallet balance.
+    const into = this.providers.byName(providerName).settlesCollections
+      ? 'provider_settlement'
+      : 'provider_clearing';
     await this.ledger.post(
       {
         idempotencyKey: `provider:${providerName}:${eventId}`,
         kind: 'deposit',
         currency: e.currency,
-        legs: [
-          {
-            account: { type: 'provider_clearing', owner: providerName },
-            amountMinor: -e.amountMinor,
-          },
-          { account: { type: 'user_available', owner: userId }, amountMinor: e.amountMinor },
-        ],
+        legs: depositLegs(providerName, userId, e.amountMinor, into),
         reference: { type: 'provider_event', id: eventId },
       },
       tx,
     );
     // Sprint 23: the player is credited the full amount they sent; what the provider kept
-    // is a platform cost, booked so the clearing account still equals the provider's balance.
+    // is a platform cost, booked so the provider accounts still equal what it holds.
     if (e.feeMinor && e.feeMinor > 0) {
       await this.ledger.post(
         {
           idempotencyKey: `provider-fee:${providerName}:${eventId}`,
           kind: 'provider_fee',
           currency: e.currency,
-          legs: providerFeeLegs(providerName, e.feeMinor),
+          legs: providerFeeLegs(providerName, e.feeMinor, into),
           reference: { type: 'provider_event', id: eventId },
         },
         tx,
