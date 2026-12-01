@@ -318,21 +318,25 @@ function useRaiseSession(): { busy: boolean; error: string } {
         const data = await authApi.clerkSignIn(token, invite);
         setTokens(data.accessToken, data.refreshToken);
         sessionStorage.removeItem('onboarding_invite');
-        // RAISE now holds the session; close Clerk's so there is only one to sign out of.
-        await signOut({ redirectUrl: undefined }).catch(() => undefined);
 
-        // Returning players go back to where they were; new players continue sign-up.
+        // Returning players go back to where they were (the dashboard by default); new
+        // players continue sign-up.
         const next = sessionStorage.getItem('onboarding_next');
         sessionStorage.removeItem('onboarding_next');
         const me = await authApi.me().catch(() => null);
-        router.push(
-          me?.displayName
-            ? '/onboarding/consent?next=' + encodeURIComponent(next ?? '/home')
-            : '/onboarding/consent',
-        );
+        const destination = me?.displayName
+          ? '/onboarding/consent?next=' + encodeURIComponent(next ?? '/home')
+          : '/onboarding/consent';
+
+        // RAISE now holds the session; close Clerk's so there is only one to sign out of.
+        // Clerk navigates after signing out (to `/` unless told otherwise), so send it to
+        // the same place.
+        await signOut({ redirectUrl: destination }).catch(() => undefined);
+        router.push(destination);
       } catch (err) {
-        // A refused exchange leaves no half-signed-in state behind.
-        await signOut({ redirectUrl: undefined }).catch(() => undefined);
+        // A refused exchange leaves no half-signed-in state behind. Stay on this page so
+        // the error shows (Clerk would otherwise navigate to `/`).
+        await signOut({ redirectUrl: '/onboarding/email' }).catch(() => undefined);
         started.current = false;
         setError(raiseMessage(err));
       }

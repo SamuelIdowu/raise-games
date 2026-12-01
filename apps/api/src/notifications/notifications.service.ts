@@ -1,4 +1,10 @@
-import { Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnModuleInit,
+} from '@nestjs/common';
 import {
   and,
   count,
@@ -18,6 +24,7 @@ import { v7 as uuidv7 } from 'uuid';
 import { db, schema } from '../db/client';
 import { env } from '../config/env.instance';
 import type { AuthedUser } from '../auth/jwt-auth.guard';
+import { confirmedEmailOwner, EMAIL_IN_USE } from '../auth/email-owner';
 import { OutboxRelay, type OutboxEvent } from '../realtime/outbox-relay';
 import { RealtimePublisher } from '../realtime/realtime.publisher';
 import { ServerEvents, userRoom } from '../realtime/realtime.events';
@@ -903,6 +910,10 @@ export class NotificationsService implements OnModuleInit {
           .from(schema.users)
           .where(eq(schema.users.id, viewer.sub));
         if (current?.email !== email) {
+          // One account per confirmed email: refuse an address another account confirmed.
+          if (email && (await confirmedEmailOwner(email, viewer.sub, tx))) {
+            throw new ConflictException(EMAIL_IN_USE);
+          }
           // Audit #3: a new address is unconfirmed until its emailed link is opened.
           await tx
             .update(schema.users)

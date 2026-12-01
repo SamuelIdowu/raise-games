@@ -76,6 +76,11 @@ export const users = pgTable(
   (t) => [
     uniqueIndex('users_phone_uq').on(t.phone),
     uniqueIndex('users_clerk_user_id_uq').on(t.clerkUserId),
+    // One account per confirmed email, ignoring case (auth/email-owner.ts). Unconfirmed
+    // addresses claim nothing; erasure clears both columns.
+    uniqueIndex('users_verified_email_uq')
+      .on(sql`lower(${t.email})`)
+      .where(sql`${t.emailVerifiedAt} IS NOT NULL AND ${t.deletedAt} IS NULL`),
     // Usernames are unique ignoring case: "Ade" and "ade" are the same player name.
     uniqueIndex('users_display_name_lower_uq')
       .on(sql`lower(${t.displayName})`)

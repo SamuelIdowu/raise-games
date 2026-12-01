@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { and, eq, gt } from 'drizzle-orm';
+import { confirmedEmailOwner, EMAIL_IN_USE, isConfirmedEmailConflict } from '../auth/email-owner';
 import { env } from '../config/env.instance';
 import { db, schema } from '../db/client';
 import type { Tx } from '../db/tx';
@@ -72,6 +73,18 @@ export async function sendVerificationEmail(
  * player's current address: changing the email again voids older links.
  */
 export async function confirmEmail(token: string, now = new Date()): Promise<{ ok: true }> {
+  try {
+    return await confirmInTx(token, now);
+  } catch (error) {
+    // Another account confirmed the same address in parallel (users_verified_email_uq).
+    if (isConfirmedEmailConflict(error)) {
+      throw new ConflictException(EMAIL_IN_USE);
+    }
+    throw error;
+  }
+}
+
+function confirmInTx(token: string, now: Date): Promise<{ ok: true }> {
   return db.transaction(async (tx) => {
     const [row] = await tx
       .select()
@@ -92,6 +105,10 @@ export async function confirmEmail(token: string, now = new Date()): Promise<{ o
       .delete(schema.emailVerifications)
       .where(eq(schema.emailVerifications.userId, row.userId));
     if (!user || user.email !== row.email) throw new BadRequestException(EMAIL_VERIFY_COPY.invalid);
+    // One account per confirmed email: someone else confirmed it first.
+    if (await confirmedEmailOwner(row.email, row.userId, tx)) {
+      throw new ConflictException(EMAIL_IN_USE);
+    }
     await tx
       .update(schema.users)
       .set({ emailVerifiedAt: now, updatedAt: now })

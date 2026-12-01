@@ -204,6 +204,13 @@
       "when": 1795988518364,
       "tag": "0028_stage2_fees_kyc_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796083100997,
+      "tag": "0029_one_account_per_email",
+      "breakpoints": true
     }
   ]
 }

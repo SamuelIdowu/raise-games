@@ -187,6 +187,34 @@ describe('Clerk sign-in', () => {
     expect(created!.id).not.toBe(unconfirmedId);
   });
 
+  it('one account per confirmed email: a second Clerk user with the same address is refused', async () => {
+    const email = `dupe_${run}@example.test`;
+    const first = identity({ email });
+    await clerkAuth.signIn(first.token, meta);
+    const owner = await userByClerk(first.clerkUserId);
+
+    // Same address, different Clerk user (say Google after an email code).
+    const second = identity({ email });
+    await expect(clerkAuth.signIn(second.token, meta)).rejects.toMatchObject({
+      status: 409,
+      response: { code: 'email_in_use', message: CLERK_COPY.emailInUse },
+    });
+    expect(await userByClerk(second.clerkUserId)).toBeUndefined();
+
+    // The database refuses it too, whatever the case.
+    await expect(
+      db.insert(schema.users).values({
+        id: uuidv7(),
+        email: email.toUpperCase(),
+        emailVerifiedAt: new Date(),
+      }),
+    ).rejects.toMatchObject({ cause: { constraint: 'users_verified_email_uq' } });
+
+    // The first player still signs in.
+    await expect(clerkAuth.signIn(first.token, meta)).resolves.toHaveProperty('accessToken');
+    expect(owner).toBeDefined();
+  });
+
   it('closed beta: a new email account needs an invite, redeemed with the account', async () => {
     const gate = vi.spyOn(auth, 'gate').mockResolvedValue(true);
     try {
