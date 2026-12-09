@@ -23,6 +23,8 @@ export type ReconciliationIssue =
   | { kind: 'webhook_unposted'; provider: string; eventId: string }
   | { kind: 'webhook_stuck'; provider: string; eventId: string; outcome: string | null }
   | { kind: 'hold_unsettled'; holdId: string; matchId: string; matchStatus: string }
+  /** A stake still held for a challenge that closed (or was accepted) without its match. */
+  | { kind: 'hold_orphaned'; holdId: string; challengeId: string; challengeStatus: string }
   | { kind: 'hold_missing_transaction'; holdId: string; status: string }
   /** Sprint 22: our clearing account and the provider's own balance disagree. */
   | {
@@ -59,7 +61,8 @@ export interface ReconciliationReport {
  *
  * - every provider callback recorded as applied has its ledger posting;
  * - no callback sits unprocessed, or failed, past the grace period;
- * - no stake is still held after its match ended (a missed release or refund);
+ * - no stake is still held after its match ended (a missed release or refund), nor after
+ *   its challenge expired or was cancelled without a match;
  * - every non-zero hold and settlement points at the ledger transaction that moved it.
  *
  * Sprint 22: and that each provider's own wallet balance equals what our clearing account
@@ -116,6 +119,25 @@ export class ReconciliationService {
         holdId: r.id,
         matchId: r.match_id,
         matchStatus: r.status,
+      });
+    }
+
+    // A hold with no match belongs to an unaccepted challenge: once that challenge expires or
+    // is cancelled it must be refunded, and an accepted one moves its holds onto the match.
+    const orphaned = await db.execute<{ id: string; challenge_id: string; status: string }>(sql`
+      SELECT h.id, h.challenge_id, c.status
+      FROM ledger_holds h
+      JOIN challenges c ON c.id = h.challenge_id
+      WHERE h.status = 'held'
+        AND h.match_id IS NULL
+        AND c.status IN ('accepted', 'cancelled', 'expired')
+        AND c.updated_at < now() - ${grace}`);
+    for (const r of orphaned.rows) {
+      issues.push({
+        kind: 'hold_orphaned',
+        holdId: r.id,
+        challengeId: r.challenge_id,
+        challengeStatus: r.status,
       });
     }
 

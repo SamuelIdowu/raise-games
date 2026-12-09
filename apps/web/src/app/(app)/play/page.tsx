@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -69,7 +69,14 @@ export default function PlayPage() {
   const { currentGame, setCurrentGame, games: shellGames } = useGame();
   // The board starts on the game picked in the header; "All games" is a local override.
   const [selectedGame, setSelectedGame] = useState<string>(currentGame);
-  const [view, setView] = useState<'board' | 'players'>('board');
+  const [view, setView] = useState<'board' | 'players' | 'mine'>('board');
+  /** "Mine": every challenge I posted, newest first, whatever became of it. */
+  const [history, setHistory] = useState<ChallengeCardData[]>([]);
+  const [historyCursor, setHistoryCursor] = useState<string | null>(null);
+  const [historyState, setHistoryState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
+  const historySeq = useRef(0);
   // Tester feedback 2026-12-07: find posters who can play now.
   const [onlineOnly, setOnlineOnly] = useState(false);
   // Sprint 21: stake-first board (ADR 0003 §4): filter by band once staking is open.
@@ -206,7 +213,46 @@ export default function PlayPage() {
     }
   };
 
-  const all = [...forMe, ...challenges];
+  /** First page with no cursor (replaces the list), or the next page after `cursor`. */
+  const loadHistory = useCallback(
+    async (cursor?: string) => {
+      const seq = ++historySeq.current;
+      if (!cursor) setHistoryState('loading');
+      const q: BoardQuery = { mine: 'true', status: 'all', limit: 20 };
+      if (selectedGame !== 'all') q.game = selectedGame;
+      if (cursor) q.cursor = cursor;
+      try {
+        const page = await challengesApi.list(q);
+        if (seq !== historySeq.current) return;
+        setHistory((prev) =>
+          cursor
+            ? [...prev, ...page.items.filter((c) => !prev.some((p) => p.id === c.id))]
+            : page.items,
+        );
+        setHistoryCursor(page.nextCursor);
+        setHistoryError(null);
+        setHistoryState('ready');
+      } catch (e) {
+        if (seq !== historySeq.current) return;
+        const message = e instanceof Error ? e.message : 'Could not load your challenges';
+        if (cursor) {
+          toast({ title: 'Could not load more', description: message, variant: 'error' });
+        } else {
+          setHistoryError(message);
+          setHistoryState('error');
+        }
+      }
+    },
+    [selectedGame, toast],
+  );
+
+  useEffect(() => {
+    // The fetch sets state only after it resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (view === 'mine') void loadHistory();
+  }, [view, loadHistory]);
+
+  const all = [...forMe, ...challenges, ...history];
   const shown = onlineOnly
     ? challenges.filter((c) => c.poster.presence?.status === 'online')
     : challenges;
@@ -254,6 +300,7 @@ export default function PlayPage() {
     try {
       await challengesApi.cancel(c.id);
       setChallenges((prev) => prev.filter((x) => x.id !== c.id));
+      setHistory((prev) => prev.map((x) => (x.id === c.id ? { ...x, status: 'cancelled' } : x)));
       refresh('challenges');
       toast({ title: 'Challenge cancelled', variant: 'status' });
     } catch (e) {
@@ -330,7 +377,7 @@ export default function PlayPage() {
           aria-label="Play views"
           className="inline-flex h-10 rounded-control border border-line bg-surface p-1 lg:h-9"
         >
-          {(['board', 'players'] as const).map((v) => (
+          {(['board', 'players', 'mine'] as const).map((v) => (
             <button
               key={v}
               type="button"
@@ -341,7 +388,7 @@ export default function PlayPage() {
                 view === v ? 'bg-accent text-on-accent' : 'text-fg-subtle hover:text-fg'
               }`}
             >
-              {v === 'board' ? 'Board' : 'Players'}
+              {v === 'board' ? 'Board' : v === 'players' ? 'Players' : 'Mine'}
             </button>
           ))}
         </div>
@@ -461,7 +508,7 @@ export default function PlayPage() {
             )}
           </section>
         </div>
-      ) : (
+      ) : view === 'players' ? (
         <PlayersView
           selectedGame={selectedGame}
           onChallenge={(p) =>
@@ -469,6 +516,30 @@ export default function PlayPage() {
               target: { userId: p.userId, username: p.username, gameKey: p.game.key },
             })
           }
+        />
+      ) : (
+        <HistoryView
+          items={history}
+          state={historyState}
+          error={historyError}
+          hasMore={historyCursor !== null}
+          filter={historyFilter}
+          onFilter={setHistoryFilter}
+          onRetry={() => void loadHistory()}
+          onMore={() => loadHistory(historyCursor ?? undefined)}
+          onPost={() => setCreateOpen({})}
+          renderCard={(c) => (
+            <ChallengeCard
+              key={c.id}
+              challenge={c}
+              pending={pendingId === c.id}
+              onAccept={() => accept(c)}
+              onDecline={() => decline(c)}
+              onCancel={() => setDetailId(c.id)}
+              onDetails={() => setDetailId(c.id)}
+              now={now}
+            />
+          )}
         />
       )}
 
@@ -619,5 +690,141 @@ function PlayersView({
         </div>
       )}
     </div>
+  );
+}
+
+type HistoryFilter = 'all' | 'open' | 'accepted' | 'expired' | 'cancelled';
+
+const HISTORY_FILTERS: Array<{ value: HistoryFilter; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'open', label: 'Open' },
+  { value: 'accepted', label: 'Accepted' },
+  { value: 'expired', label: 'Expired' },
+  { value: 'cancelled', label: 'Cancelled' },
+];
+
+/** What became of a challenge, counting an open one past its deadline as expired. */
+function outcomeOf(c: ChallengeCardData, now: number): HistoryFilter {
+  if (c.status === 'open') return new Date(c.expiresAt).getTime() <= now ? 'expired' : 'open';
+  if (c.status === 'accepted' || c.status === 'expired' || c.status === 'cancelled') {
+    return c.status;
+  }
+  return 'all';
+}
+
+/** "Mine" tab: the challenges I posted, with what happened to each. */
+function HistoryView({
+  items,
+  state,
+  error,
+  hasMore,
+  filter,
+  onFilter,
+  onRetry,
+  onMore,
+  onPost,
+  renderCard,
+}: {
+  items: ChallengeCardData[];
+  state: 'loading' | 'ready' | 'error';
+  error: string | null;
+  hasMore: boolean;
+  filter: HistoryFilter;
+  onFilter: (f: HistoryFilter) => void;
+  onRetry: () => void;
+  onMore: () => Promise<void>;
+  onPost: () => void;
+  renderCard: (c: ChallengeCardData) => ReactNode;
+}) {
+  const now = useNow();
+  const [loadingMore, setLoadingMore] = useState(false);
+  const counts = new Map<HistoryFilter, number>();
+  for (const c of items) {
+    const o = outcomeOf(c, now);
+    counts.set(o, (counts.get(o) ?? 0) + 1);
+  }
+  const shown = filter === 'all' ? items : items.filter((c) => outcomeOf(c, now) === filter);
+
+  return (
+    <section aria-labelledby="history-heading" className="space-y-4">
+      <h2 id="history-heading" className="sr-only">
+        Challenges you posted
+      </h2>
+      <div className="max-w-xs">
+        <Select
+          label="Status"
+          value={filter}
+          options={HISTORY_FILTERS.map((f) => ({
+            value: f.value,
+            label:
+              f.value === 'all'
+                ? `All (${items.length})`
+                : `${f.label} (${counts.get(f.value) ?? 0})`,
+          }))}
+          onChange={(v) => onFilter(v as HistoryFilter)}
+        />
+      </div>
+
+      {state === 'loading' && items.length === 0 ? (
+        <div className="space-y-3" aria-busy="true" aria-label="Loading your challenges">
+          <SkeletonCard />
+          <SkeletonCard />
+        </div>
+      ) : state === 'error' ? (
+        <Banner
+          variant="offline"
+          action={
+            <Button size="sm" variant="secondary" onClick={onRetry}>
+              Try again
+            </Button>
+          }
+        >
+          Could not load your challenges. {error}
+        </Banner>
+      ) : items.length === 0 ? (
+        <EmptyState
+          icon="trophy"
+          title="You have not posted a challenge yet"
+          description="Challenges you post show here with what happened to each: accepted, expired or cancelled."
+          action={<Button onClick={onPost}>Post a challenge</Button>}
+        />
+      ) : shown.length === 0 ? (
+        <EmptyState
+          icon="trophy"
+          title="None with this status"
+          description={
+            hasMore ? 'Load older challenges, or pick another status.' : 'Pick another status.'
+          }
+          action={
+            <Button variant="secondary" onClick={() => onFilter('all')}>
+              Show all
+            </Button>
+          }
+        />
+      ) : (
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
+          {shown.map(renderCard)}
+        </div>
+      )}
+
+      {hasMore && state === 'ready' ? (
+        <div className="py-2 text-center">
+          <Button
+            variant="secondary"
+            loading={loadingMore}
+            onClick={async () => {
+              setLoadingMore(true);
+              try {
+                await onMore();
+              } finally {
+                setLoadingMore(false);
+              }
+            }}
+          >
+            Load older
+          </Button>
+        </div>
+      ) : null}
+    </section>
   );
 }

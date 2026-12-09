@@ -25,6 +25,7 @@ const ISSUE_LABEL: Record<string, string> = {
   webhook_unposted: 'Callback marked applied but has no ledger posting',
   webhook_stuck: 'Callback unprocessed or failed',
   hold_unsettled: 'Stake still held after its match ended',
+  hold_orphaned: 'Stake still held after its challenge closed',
   hold_missing_transaction: 'Hold or settlement without its ledger posting',
   provider_balance_mismatch: 'Provider wallet differs from our books',
   provider_unreachable: 'Could not read the provider balance',

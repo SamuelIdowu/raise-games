@@ -604,6 +604,49 @@ describe('Sprint 13 - ledger & stage 2 foundations', () => {
     }
   });
 
+  it('reconciliation flags a stake still held after its challenge expired unaccepted', async () => {
+    const u = await player('orphan');
+    const long = new Date(Date.now() - 2 * 86_400_000);
+    const challengeFor = async (status: 'open' | 'expired') => {
+      const id = uuidv7();
+      await db.insert(schema.challenges).values({
+        id,
+        gameId,
+        formatId,
+        posterId: u,
+        status,
+        startsAt: new Date(long.getTime() + 3600_000),
+        endsAt: new Date(long.getTime() + 7200_000),
+        acceptanceDeadline: new Date(long.getTime() + 3600_000),
+        currency: CUR,
+        feeScheduleVersion: 1,
+        createdAt: long,
+        updatedAt: long,
+      });
+      challengeIds.push(id);
+      // Zero stake: a hold row with no ledger posting is enough to exercise the check.
+      const holdId = uuidv7();
+      await db.insert(schema.ledgerHolds).values({
+        id: holdId,
+        challengeId: id,
+        userId: u,
+        provider: 'mock',
+        currency: CUR,
+        amountMinor: 0,
+      });
+      return { id, holdId };
+    };
+    const stale = await challengeFor('expired');
+    const live = await challengeFor('open');
+
+    const report = await moduleRef.get(ReconciliationService).reconcile();
+    const orphaned = report.issues
+      .filter((i) => i.kind === 'hold_orphaned')
+      .map((i) => (i as { holdId: string }).holdId);
+    expect(orphaned).toContain(stale.holdId);
+    expect(orphaned).not.toContain(live.holdId);
+  });
+
   it('the nightly check passes: every currency nets to zero and caches match the entries', async () => {
     const report = await ledger.checkInvariants();
     expect(report.issues).toEqual([]);

@@ -7,7 +7,8 @@ import { v7 as uuidv7 } from 'uuid';
 import { inArray, or } from 'drizzle-orm';
 import { db, schema } from './db/client';
 import { redis } from './cache/redis';
-import { markOffline, markOnline, presenceFor } from './presence/presence';
+import { markOffline, markOnline, presenceFor, touchLastSeen } from './presence/presence';
+import { RealtimeGateway } from './realtime/realtime.gateway';
 
 describe('presence', () => {
   const userIds: string[] = [];
@@ -80,5 +81,39 @@ describe('presence', () => {
     const seen = await presenceFor(viewer, [blocked, blocker]);
     expect(seen.get(blocked)).toBeNull();
     expect(seen.get(blocker)).toBeNull();
+  });
+
+  it('stays online while another tab is open, and goes offline when the last one closes', async () => {
+    const viewer = await player();
+    const p = await player();
+    await markOnline([p]);
+    // The gateway asks the adapter which of the player's sockets are still open.
+    const stillOpen: unknown[] = [{ id: 'second-tab' }];
+    const gateway = Object.create(RealtimeGateway.prototype) as RealtimeGateway;
+    Object.assign(gateway, {
+      server: { in: () => ({ fetchSockets: async () => stillOpen }) },
+      logger: { warn: () => undefined },
+    });
+    const closed = { data: { user: { sub: p } } } as unknown as Parameters<
+      RealtimeGateway['handleDisconnect']
+    >[0];
+
+    await gateway.handleDisconnect(closed);
+    expect((await presenceFor(viewer, [p])).get(p)?.status).toBe('online');
+
+    stillOpen.length = 0;
+    await gateway.handleDisconnect(closed);
+    expect((await presenceFor(viewer, [p])).get(p)?.status).toBe('recent');
+  });
+
+  it('drops to "recent" when the mark lapses without a disconnect (a crashed instance)', async () => {
+    const viewer = await player();
+    const p = await player();
+    await touchLastSeen(p);
+    // What markOnline writes, with a TTL short enough to lapse during the test.
+    await redis.set(`presence:${p}`, String(Date.now()), 'PX', 50);
+    expect((await presenceFor(viewer, [p])).get(p)?.status).toBe('online');
+    await new Promise((r) => setTimeout(r, 120));
+    expect((await presenceFor(viewer, [p])).get(p)?.status).toBe('recent');
   });
 });
