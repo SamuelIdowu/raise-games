@@ -37,3 +37,7 @@ temp.txt
 .lighthouseci/
 load-tokens.json
 *.stackdump
+
+# local working docs (never committed)
+docs/plans/
+docs/runbooks/staging-credentials.md
