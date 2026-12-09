@@ -1,9 +1,18 @@
 'use client';
 
 import type { ChallengeCard as ChallengeCardData } from '@raise/api-client';
-import { Avatar, Button, Icon, RatingBadge, ReputationBadge, StatusChip } from '@/components/ui';
+import {
+  Avatar,
+  Button,
+  Icon,
+  PresenceBadge,
+  RatingBadge,
+  ReputationBadge,
+  StatusChip,
+} from '@/components/ui';
 import { cn } from '@/lib/cn';
-import { formatDuration, formatTimeWindow } from '@/lib/time';
+import { formatClock, formatDuration, formatTimeWindow } from '@/lib/time';
+import { URGENT_MS } from '@/lib/acceptance';
 
 export function isChallengeExpired(
   c: Pick<ChallengeCardData, 'status' | 'expiresAt'>,
@@ -40,7 +49,9 @@ export function ChallengeCard({
   const { game, format, stake, poster, timeWindow, expiresAt, isMine, isForMe, status } = challenge;
   const expired = isChallengeExpired(challenge, now);
   const closed = status !== 'open';
-  const left = formatDuration(new Date(expiresAt).getTime() - now);
+  const msLeft = new Date(expiresAt).getTime() - now;
+  const left = formatDuration(msLeft);
+  const urgent = !expired && !closed && msLeft < URGENT_MS;
 
   const isDirect = isForMe && !isMine;
   const group = challenge.audience === 'group' ? (challenge.group ?? []) : [];
@@ -83,7 +94,12 @@ export function ChallengeCard({
       <div className="mb-3 flex items-center gap-3">
         <Avatar username={poster.username} size={32} />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-display text-body font-semibold text-fg">{poster.username}</p>
+          <div className="flex min-w-0 items-center gap-2">
+            <p className="truncate font-display text-body font-semibold text-fg">
+              {poster.username}
+            </p>
+            {!isMine ? <PresenceBadge presence={poster.presence} now={now} /> : null}
+          </div>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <RatingBadge value={poster.rating} provisional={poster.provisional} />
             <span className="text-caption text-fg-muted tabular">{poster.record}</span>
@@ -125,10 +141,20 @@ export function ChallengeCard({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-caption">
         <span className="flex items-center gap-1 text-fg-muted">
           <Icon name="clock" size={14} aria-hidden />
+          <span className="sr-only">Play:</span>
           {formatTimeWindow(timeWindow.startsAt, timeWindow.endsAt)}
         </span>
-        <span className={expired ? 'text-fg-muted' : 'text-fg'}>
-          {closed ? statusLabel(status) : expired ? 'Expired' : `Expires in ${left}`}
+        <span
+          className={cn(
+            'tabular',
+            expired || closed ? 'text-fg-muted' : urgent ? 'font-semibold text-loss' : 'text-fg',
+          )}
+        >
+          {closed
+            ? statusLabel(status)
+            : expired
+              ? 'Expired'
+              : `Expires in ${left} (${formatClock(expiresAt)})`}
         </span>
       </div>
 
@@ -146,7 +172,7 @@ export function ChallengeCard({
           <Button
             className="flex-[2]"
             disabled
-            hint={expired ? 'This challenge is past its 48-hour window' : 'No longer open'}
+            hint={expired ? 'Nobody accepted before it closed' : 'No longer open'}
           >
             Accept
           </Button>

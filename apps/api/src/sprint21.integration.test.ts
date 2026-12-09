@@ -41,6 +41,8 @@ describe('Sprint 21 - staking on the board and in the match room', () => {
   const flagIds: string[] = [];
   let phone = Math.floor(Math.random() * 1_000_000);
 
+  let slot = 0;
+
   async function player(name: string, rating: number) {
     const id = uuidv7();
     await db.insert(schema.users).values({
@@ -72,8 +74,9 @@ describe('Sprint 21 - staking on the board and in the match room', () => {
       gameKey,
       formatKey,
       rules: '',
-      startsAt: new Date(Date.now() + 2 * 3600_000).toISOString(),
-      endsAt: new Date(Date.now() + 3 * 3600_000).toISOString(),
+      // A slot of its own: a player cannot have two matches at the same time.
+      startsAt: new Date(Date.now() + (2 + 2 * slot) * 3600_000).toISOString(),
+      endsAt: new Date(Date.now() + (3 + 2 * slot++) * 3600_000).toISOString(),
       stakeAmountMinor: stake,
       currency: CUR,
       ...(target ? { targetPlayerId: target } : {}),

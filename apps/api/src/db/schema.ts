@@ -69,6 +69,10 @@ export const users = pgTable(
     mfaEnabledAt: timestamp('mfa_enabled_at', { withTimezone: true }),
     /** Fraud signals before this time no longer count toward auto-limits (moderator clear). */
     fraudClearedAt: timestamp('fraud_cleared_at', { withTimezone: true }),
+    /** Last time a realtime connection closed (or opened). Online now lives in Redis. */
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }),
+    /** Others may see when this player is online / last seen (and they may see others'). */
+    showActivity: boolean('show_activity').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
@@ -618,6 +622,12 @@ export const depositChannels = pgTable(
     bankName: text('bank_name').notNull(),
     accountNumber: text('account_number').notNull(),
     accountName: text('account_name').notNull(),
+    /**
+     * Other banks the same reserved account is reachable at ([{ bankName, accountNumber }]).
+     * Null on rows made before 2026-12-07: they are fetched once on next view.
+     */
+    alternateAccounts:
+      jsonb('alternate_accounts').$type<Array<{ bankName: string; accountNumber: string }>>(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

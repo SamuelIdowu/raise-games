@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { authApi, clearTokens, limitsApi, type MeResponse } from '@raise/api-client';
+import { authApi, clearTokens, limitsApi, presenceApi, type MeResponse } from '@raise/api-client';
 import { Banner, Button, ButtonLink, Card, PageHeader, Sheet } from '@/components/ui';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { signOut } from '@/lib/session';
@@ -38,6 +38,22 @@ export default function SettingsPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   /** Sprint 20: money controls show once staked play is open in the player's state. */
   const [moneyOpen, setMoneyOpen] = useState(false);
+  /** Tester feedback 2026-12-07: online status, with an opt-out. */
+  const [showActivity, setShowActivity] = useState<boolean | null>(null);
+  const [savingActivity, setSavingActivity] = useState(false);
+
+  const toggleActivity = async () => {
+    if (showActivity === null) return;
+    setSavingActivity(true);
+    try {
+      const res = await presenceApi.updateSettings(!showActivity);
+      setShowActivity(res.showActivity);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save that setting.');
+    } finally {
+      setSavingActivity(false);
+    }
+  };
 
   /** Audit B28: the export as a JSON file the player keeps. */
   const downloadData = async () => {
@@ -80,6 +96,10 @@ export default function SettingsPage() {
       .catch((e: unknown) =>
         setError(e instanceof Error ? e.message : 'Could not load your account.'),
       );
+    presenceApi
+      .settings()
+      .then((r) => setShowActivity(r.showActivity))
+      .catch(() => setShowActivity(null));
     limitsApi
       .get()
       .then(() => setMoneyOpen(true))
@@ -116,6 +136,39 @@ export default function SettingsPage() {
         <div className="flex items-center justify-between gap-4">
           <p className="text-body-sm text-fg">Theme: dark, light, or follow your phone</p>
           <ThemeToggle />
+        </div>
+      </Card>
+
+      <Card as="section" aria-labelledby="privacy-heading" className="flex flex-col gap-3">
+        <h2 id="privacy-heading" className="eyebrow">
+          Online status
+        </h2>
+        <div className="flex items-center justify-between gap-4">
+          <div className="text-body-sm">
+            <p className="text-fg">Show when I&apos;m active</p>
+            <p className="text-caption text-fg-muted">
+              Other players see &ldquo;Online&rdquo; or when you were last seen. If you turn this
+              off, you won&apos;t see theirs either.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={showActivity === true}
+            aria-label="Show when I'm active"
+            disabled={showActivity === null || savingActivity}
+            onClick={() => void toggleActivity()}
+            className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors disabled:opacity-50 ${
+              showActivity ? 'border-accent bg-accent' : 'border-line bg-raised'
+            }`}
+          >
+            <span
+              aria-hidden
+              className={`absolute top-0.5 size-4.5 rounded-full bg-fg transition-transform ${
+                showActivity ? 'translate-x-5.5' : 'translate-x-0.5'
+              }`}
+            />
+          </button>
         </div>
       </Card>
 

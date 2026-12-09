@@ -1,7 +1,10 @@
 import { apiFetch } from './fetch';
+import type { Presence } from './presence';
 
 export interface PlayerCard {
   userId: string;
+  /** Online / last seen; null when hidden. */
+  presence: Presence | null;
   username: string;
   game: { key: string; name: string };
   inGameId: string;

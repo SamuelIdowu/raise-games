@@ -203,9 +203,8 @@ describe('Sprint 6 - challenge lifecycle & match state machine', () => {
         feeScheduleVersion: 1,
         status: 'open',
       });
-      expect(row!.acceptanceDeadline.getTime() - row!.createdAt.getTime()).toBeGreaterThan(
-        47.9 * 3600_000,
-      );
+      // Tester feedback 2026-12-07: open until the start time by default (here, 1h away).
+      expect(row!.acceptanceDeadline.getTime()).toBe(row!.startsAt.getTime());
       expect(await outboxTypes(cid)).toEqual(['challenge.created']);
     });
 
@@ -415,8 +414,9 @@ describe('Sprint 6 - challenge lifecycle & match state machine', () => {
     it('expires overdue open challenges only, with an outbox event', async () => {
       const a = await player('exp_a');
       const b = await player('exp_b');
+      // Different slots: accepting one closes the poster's overlapping open challenges.
       const overdue = await post(a);
-      const accepted = await post(a);
+      const accepted = await post(a, { startsInMs: 3 * 3600_000 });
       await challenges.acceptChallenge(accepted, b);
       await db
         .update(schema.challenges)

@@ -3,6 +3,7 @@ import { Banner } from '@/components/ui';
 import { FEATURE_FLAGS } from '@/lib/feature-flags';
 import { BottomNav } from './BottomNav';
 import { NeedsActionBanner } from './NeedsActionBanner';
+import { LiveNotifications } from './LiveNotifications';
 import { GameProvider } from './GameProvider';
 import { PublicHeader } from './PublicHeader';
 import { SiteFooter } from './SiteFooter';
@@ -66,6 +67,7 @@ export function Shell({ children }: { children: ReactNode }) {
             </Suspense>
             <Suspense fallback={null}>
               <NeedsActionBanner />
+              <LiveNotifications />
             </Suspense>
 
             <main className="w-full min-w-0 max-w-[1400px] flex-1 px-4 pt-5 lg:px-5 lg:pt-6">

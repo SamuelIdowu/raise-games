@@ -31,6 +31,7 @@ export const MOCK_PROVIDER = 'mock';
 @Injectable()
 export class MockProviderAdapter extends LedgerBackedAdapter implements WalletProviderPort {
   readonly name = MOCK_PROVIDER;
+  readonly testMode = true;
   /** Mock deposits are in its "wallet" at once, unless a test asks it to settle later. */
   get settlesCollections(): boolean {
     return mockSettlesLater.on;

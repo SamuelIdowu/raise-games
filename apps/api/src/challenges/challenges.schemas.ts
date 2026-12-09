@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ACCEPTANCE_WINDOWS, DEFAULT_ACCEPTANCE_WINDOW } from './acceptance';
 
 /** Most players one group challenge can be offered to. */
 export const MAX_GROUP_TARGETS = 10;
@@ -35,6 +36,11 @@ export const createChallengeSchema = z
     rules: z.string().min(1).max(2000).optional().default(''),
     startsAt: z.iso.datetime(),
     endsAt: z.iso.datetime(),
+    /**
+     * How long the challenge stays open for someone to accept. The server turns it into a
+     * deadline, never later than startsAt (see acceptance.ts).
+     */
+    acceptanceWindow: z.enum(ACCEPTANCE_WINDOWS).default(DEFAULT_ACCEPTANCE_WINDOW),
     targetPlayerId: z.uuid().optional(),
     /**
      * Group challenge: offered to these players only; the first to accept plays. One id is
@@ -65,8 +71,11 @@ export const createChallengeSchema = z
 
 type ParsedCreateChallenge = z.infer<typeof createChallengeSchema>;
 /** Stake fields are optional for internal callers; the service defaults them (0, NGN). */
-export type CreateChallengeRequest = Omit<ParsedCreateChallenge, 'stakeAmountMinor' | 'currency'> &
-  Partial<Pick<ParsedCreateChallenge, 'stakeAmountMinor' | 'currency'>>;
+export type CreateChallengeRequest = Omit<
+  ParsedCreateChallenge,
+  'stakeAmountMinor' | 'currency' | 'acceptanceWindow'
+> &
+  Partial<Pick<ParsedCreateChallenge, 'stakeAmountMinor' | 'currency' | 'acceptanceWindow'>>;
 
 export const challengeIdParamSchema = z.object({
   id: z.uuid(),

@@ -321,7 +321,7 @@ function AddMoney({ enabled }: { enabled: boolean }) {
   const [account, setAccount] = useState<DepositAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
 
   const show = async () => {
     setBusy(true);
@@ -335,35 +335,61 @@ function AddMoney({ enabled }: { enabled: boolean }) {
     }
   };
 
+  // Older API responses carry one account only.
+  const accounts = account
+    ? (account.accounts ?? [{ bankName: account.bankName, accountNumber: account.accountNumber }])
+    : [];
+
   return (
     <Card as="section" className="flex flex-col gap-3">
       <h2 className="eyebrow">Add money</h2>
       {account ? (
         <>
+          {account.testMode ? (
+            // Tester feedback 2026-12-07: real transfers were sent to sandbox accounts.
+            <Banner variant="system">
+              <span className="font-semibold text-fg">Test mode.</span> This is a practice account.
+              Real transfers from any bank will not arrive here and will be returned by your bank.
+              Do not send real money.
+            </Banner>
+          ) : null}
           <p className="text-body-sm text-fg">
-            Transfer from any Nigerian bank app to your personal RAISE account. Money arrives in a
-            few minutes.
+            Transfer from any bank app (OPay, PalmPay, Kuda, Moniepoint, GTBank, Access and others)
+            to your personal RAISE account. Money arrives in a few minutes.
+            {accounts.length > 1
+              ? ' Pay into whichever bank you like; both reach your wallet.'
+              : ''}
           </p>
-          <dl className="grid grid-cols-[110px_1fr] gap-y-1 text-body-sm">
-            <dt className="text-fg-muted">Bank</dt>
-            <dd className="text-fg">{account.bankName}</dd>
-            <dt className="text-fg-muted">Account number</dt>
-            <dd className="flex items-center gap-2 font-mono text-fg">
-              {account.accountNumber}
-              <button
-                type="button"
-                className="text-caption text-accent hover:underline"
-                onClick={() => {
-                  void navigator.clipboard.writeText(account.accountNumber);
-                  setCopied(true);
-                }}
+          <ul className="flex flex-col gap-2">
+            {accounts.map((a) => (
+              <li
+                key={`${a.bankName}-${a.accountNumber}`}
+                className="rounded-card border border-line bg-raised p-3"
               >
-                {copied ? 'Copied' : 'Copy'}
-              </button>
-            </dd>
-            <dt className="text-fg-muted">Account name</dt>
-            <dd className="text-fg">{account.accountName}</dd>
-          </dl>
+                <dl className="grid grid-cols-[110px_1fr] gap-y-1 text-body-sm">
+                  <dt className="text-fg-muted">Bank</dt>
+                  <dd className="text-fg">{a.bankName}</dd>
+                  <dt className="text-fg-muted">Account number</dt>
+                  <dd className="flex items-center gap-2 font-mono text-fg">
+                    {a.accountNumber}
+                    <button
+                      type="button"
+                      className="min-h-8 px-1 text-caption text-accent hover:underline"
+                      aria-label={`Copy ${a.bankName} account number`}
+                      onClick={() => {
+                        void navigator.clipboard.writeText(a.accountNumber);
+                        setCopied(a.accountNumber);
+                      }}
+                    >
+                      {copied === a.accountNumber ? 'Copied' : 'Copy'}
+                    </button>
+                  </dd>
+                  <dt className="text-fg-muted">Account name</dt>
+                  <dd className="text-fg">{account.accountName}</dd>
+                </dl>
+              </li>
+            ))}
+          </ul>
           <p className="text-caption text-fg-muted">
             This account is yours alone. Deposits count against any deposit limit you set.
           </p>

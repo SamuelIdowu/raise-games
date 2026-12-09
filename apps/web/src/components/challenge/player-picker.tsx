@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { playersApi, type PlayerCard } from '@raise/api-client';
-import { Avatar, Icon, RatingBadge, Spinner } from '@/components/ui';
+import { Avatar, Icon, PresenceBadge, RatingBadge, Spinner } from '@/components/ui';
 import { cn } from '@/lib/cn';
 
 export interface PickedPlayer {
@@ -150,6 +150,7 @@ export function PlayerPicker({
                     <span className="block truncate text-caption text-fg-subtle tabular">
                       {p.rankLabel} · {p.record}
                     </span>
+                    <PresenceBadge presence={p.presence} />
                   </span>
                   <RatingBadge value={p.rating} provisional={p.provisional} />
                   <span

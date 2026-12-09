@@ -12,6 +12,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { StorageModule } from './storage/storage.module';
 import { UploadsModule } from './uploads/uploads.module';
 import { PlayersModule } from './players/players.module';
+import { PresenceModule } from './presence/presence.controller';
 import { ProfilesModule } from './profiles/profiles.module';
 import { RatingsModule } from './ratings/ratings.module';
 import { ModerationModule } from './moderation/moderation.module';
@@ -58,6 +59,7 @@ import { ObservabilityModule } from './observability/observability.module';
     ProfilesModule,
     ChallengesModule,
     PlayersModule,
+    PresenceModule,
     ReportsModule,
     StorageModule,
     UploadsModule,

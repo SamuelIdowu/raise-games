@@ -70,6 +70,9 @@ describe('Sprint 5 - Discovery board & player search', () => {
   }): Promise<string> {
     const id = uuidv7();
     const now = input.createdAt.getTime();
+    const deadline = input.acceptanceDeadline ?? new Date(now + 48 * 60 * 60 * 1000);
+    // Acceptance never outlasts the start (tester feedback 2026-12-07): start at the deadline.
+    const startsAt = new Date(Math.max(now + 60 * 60 * 1000, deadline.getTime()));
     await db.insert(schema.challenges).values({
       id,
       gameId: input.gameId,
@@ -78,9 +81,9 @@ describe('Sprint 5 - Discovery board & player search', () => {
       targetPlayerId: input.targetPlayerId ?? null,
       status: input.status ?? 'open',
       rules: 'Best of one. No pausing.',
-      startsAt: new Date(now + 60 * 60 * 1000),
-      endsAt: new Date(now + 4 * 60 * 60 * 1000),
-      acceptanceDeadline: input.acceptanceDeadline ?? new Date(now + 48 * 60 * 60 * 1000),
+      startsAt,
+      endsAt: new Date(startsAt.getTime() + 3 * 60 * 60 * 1000),
+      acceptanceDeadline: deadline,
       createdAt: input.createdAt,
       updatedAt: input.createdAt,
     });
@@ -318,6 +321,8 @@ describe('Sprint 5 - Discovery board & player search', () => {
       'game',
       'inGameId',
       'losses',
+      // Online / last seen (tester feedback 2026-12-07); null when hidden.
+      'presence',
       'provisional',
       'rankLabel',
       'rankTier',

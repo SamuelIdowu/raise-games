@@ -8,6 +8,7 @@ import {
   Banner,
   Button,
   EmptyState,
+  PresenceBadge,
   RatingBadge,
   ReputationBadge,
   Select,
@@ -69,6 +70,8 @@ export default function PlayPage() {
   // The board starts on the game picked in the header; "All games" is a local override.
   const [selectedGame, setSelectedGame] = useState<string>(currentGame);
   const [view, setView] = useState<'board' | 'players'>('board');
+  // Tester feedback 2026-12-07: find posters who can play now.
+  const [onlineOnly, setOnlineOnly] = useState(false);
   // Sprint 21: stake-first board (ADR 0003 §4): filter by band once staking is open.
   const confirmStake = useStakeConfirm();
   const { info: staking } = useStaking();
@@ -204,6 +207,9 @@ export default function PlayPage() {
   };
 
   const all = [...forMe, ...challenges];
+  const shown = onlineOnly
+    ? challenges.filter((c) => c.poster.presence?.status === 'online')
+    : challenges;
   const findChallenge = (id: string) => all.find((c) => c.id === id);
 
   const accept = async (c: ChallengeCardData) => {
@@ -339,6 +345,22 @@ export default function PlayPage() {
             </button>
           ))}
         </div>
+
+        {view === 'board' ? (
+          <button
+            type="button"
+            aria-pressed={onlineOnly}
+            onClick={() => setOnlineOnly((v) => !v)}
+            className={`inline-flex h-10 items-center gap-2 rounded-control border px-3 text-body-sm transition-colors lg:h-9 ${
+              onlineOnly
+                ? 'border-accent bg-accent-subtle text-fg'
+                : 'border-line bg-surface text-fg-muted hover:text-fg'
+            }`}
+          >
+            <span aria-hidden className="size-2 rounded-full bg-success" />
+            Online now
+          </button>
+        ) : null}
       </div>
 
       {view === 'board' ? (
@@ -391,6 +413,17 @@ export default function PlayPage() {
               >
                 Could not load the board. {error}
               </Banner>
+            ) : onlineOnly && shown.length === 0 && challenges.length > 0 ? (
+              <EmptyState
+                icon="user"
+                title="Nobody online right now"
+                description="None of these posters is online at the moment. Show everyone, or post your own challenge."
+                action={
+                  <Button variant="secondary" onClick={() => setOnlineOnly(false)}>
+                    Show everyone
+                  </Button>
+                }
+              />
             ) : challenges.length === 0 ? (
               <EmptyState
                 icon="trophy"
@@ -404,7 +437,7 @@ export default function PlayPage() {
             ) : (
               <>
                 <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-2">
-                  {challenges.map((c) => (
+                  {shown.map((c) => (
                     <ChallengeCard
                       key={c.id}
                       challenge={c}
@@ -566,6 +599,7 @@ function PlayersView({
                   <div className="mt-1 flex flex-wrap items-center gap-2">
                     <RatingBadge value={p.rating} provisional={p.provisional} />
                     <span className="text-caption text-fg-muted tabular">{p.record}</span>
+                    <PresenceBadge presence={p.presence} />
                     <ReputationBadge level={p.reputation} />
                   </div>
                 </div>

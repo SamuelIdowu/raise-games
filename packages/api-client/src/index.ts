@@ -14,7 +14,8 @@ export { authApi } from './auth';
 export { consentApi } from './consent';
 export { gamesApi } from './games';
 export { profilesApi } from './profiles';
-export { challengesApi } from './challenges';
+export { challengesApi, ACCEPTANCE_WINDOWS } from './challenges';
+export { presenceApi } from './presence';
 export { playersApi } from './players';
 export { reportsApi } from './reports';
 export { matchesApi, isParticipantView } from './matches';
@@ -38,7 +39,9 @@ export type {
   BoardQuery,
   BoardResponse,
   CreateChallengeRequest,
+  AcceptanceWindow,
 } from './challenges';
+export type { Presence, PresenceStatus } from './presence';
 export type { PlayerCard, PlayerSearchQuery, PlayerSearchResponse } from './players';
 export type { ReportSubjectType, ReportReasonCode } from './reports';
 export type {

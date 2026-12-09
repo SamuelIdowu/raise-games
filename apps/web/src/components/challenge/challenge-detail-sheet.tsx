@@ -12,6 +12,7 @@ import {
   Banner,
   Button,
   Icon,
+  PresenceBadge,
   RatingBadge,
   ReputationBadge,
   Select,
@@ -157,7 +158,7 @@ export function ChallengeDetailSheet({
     <Button
       fullWidth
       disabled
-      hint={expired ? 'This challenge is past its 48-hour window' : 'No longer open'}
+      hint={expired ? 'Nobody accepted before it closed' : 'No longer open'}
     >
       Accept challenge
     </Button>
@@ -217,6 +218,9 @@ export function ChallengeDetailSheet({
                 <p className="truncate font-display text-body font-semibold text-fg">
                   {c.poster.username}
                 </p>
+                {!c.isMine ? (
+                  <PresenceBadge presence={c.poster.presence} className="mt-0.5" />
+                ) : null}
                 <div className="mt-1 flex flex-wrap items-center gap-2">
                   <RatingBadge value={c.poster.rating} provisional={c.poster.provisional} />
                   <span className="text-caption text-fg-muted">{c.poster.rankLabel}</span>
@@ -229,7 +233,7 @@ export function ChallengeDetailSheet({
 
           <dl className="space-y-2 text-body-sm">
             <div className="flex justify-between gap-4">
-              <dt className="text-fg-muted">When</dt>
+              <dt className="text-fg-muted">Play</dt>
               <dd className="text-right text-fg">
                 {formatTimeWindow(c.timeWindow.startsAt, c.timeWindow.endsAt)}
               </dd>

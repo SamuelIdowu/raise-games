@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import {
   ConnectedSocket,
   MessageBody,
+  OnGatewayDisconnect,
   OnGatewayInit,
   SubscribeMessage,
   WebSocketGateway,
@@ -25,6 +26,13 @@ import { sendMessageSchema } from '../chat/chat.schemas';
 import { MatchesService } from '../matches/matches.service';
 import { RealtimePublisher } from './realtime.publisher';
 import { BOARD_ROOM, ClientEvents, matchRoom, userRoom, type Ack } from './realtime.events';
+import {
+  PRESENCE_REFRESH_MS,
+  markOffline,
+  markOnline,
+  touchLastSeen,
+  touchLastSeenMany,
+} from '../presence/presence';
 
 interface SocketData {
   user: AuthedUser;
@@ -66,10 +74,11 @@ function fail(error: unknown): { ok: false; error: string; status: number } {
  * participant (or moderator/admin, read-only) — a client cannot name a room to join.
  */
 @WebSocketGateway({ transports: ['websocket'] })
-export class RealtimeGateway implements OnGatewayInit, OnModuleDestroy {
+export class RealtimeGateway implements OnGatewayInit, OnGatewayDisconnect, OnModuleDestroy {
   private readonly logger = new Logger(RealtimeGateway.name);
   private server!: Server;
   private revalidateTimer: NodeJS.Timeout | null = null;
+  private presenceTimer: NodeJS.Timeout | null = null;
 
   static readonly REVALIDATE_MS = 60_000;
 
@@ -96,6 +105,9 @@ export class RealtimeGateway implements OnGatewayInit, OnModuleDestroy {
           (socket as AppSocket).data.user = user;
           void socket.join(userRoom(user.sub));
           void socket.join(BOARD_ROOM);
+          // Presence is best effort: it never blocks or fails a connection.
+          void markOnline([user.sub]).catch(() => undefined);
+          void touchLastSeen(user.sub).catch(() => undefined);
           next();
         })
         .catch((error: unknown) => {
@@ -112,10 +124,42 @@ export class RealtimeGateway implements OnGatewayInit, OnModuleDestroy {
       );
     }, RealtimeGateway.REVALIDATE_MS);
     this.revalidateTimer.unref?.();
+
+    this.presenceTimer = setInterval(() => {
+      void this.refreshPresence().catch((error: Error) =>
+        this.logger.warn(`presence refresh failed: ${error.message}`),
+      );
+    }, PRESENCE_REFRESH_MS);
+    this.presenceTimer.unref?.();
   }
 
   onModuleDestroy(): void {
     if (this.revalidateTimer) clearInterval(this.revalidateTimer);
+    if (this.presenceTimer) clearInterval(this.presenceTimer);
+  }
+
+  /** Re-marks this instance's connected players online before their presence key expires. */
+  async refreshPresence(): Promise<void> {
+    if (!this.server) return;
+    const sockets = (await this.server.local.fetchSockets()) as unknown as AppSocket[];
+    const ids = sockets.map((s) => s.data.user?.sub).filter((id): id is string => !!id);
+    await markOnline(ids);
+    await touchLastSeenMany(ids);
+  }
+
+  /** The player's last socket (on any instance) closed: offline, and last seen now. */
+  async handleDisconnect(socket: AppSocket): Promise<void> {
+    const userId = socket.data?.user?.sub;
+    if (!userId || !this.server) return;
+    try {
+      const room = this.server.in(userRoom(userId));
+      if ((await room.fetchSockets()).length > 0) return;
+      await markOffline(userId);
+      // A reload can connect a new socket while the old one is being cleared: put it back.
+      if ((await room.fetchSockets()).length > 0) await markOnline([userId]);
+    } catch (error) {
+      this.logger.warn(`presence on disconnect failed: ${(error as Error).message}`);
+    }
   }
 
   /**

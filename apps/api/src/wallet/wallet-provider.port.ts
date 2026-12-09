@@ -21,6 +21,11 @@ export interface WalletProviderPort {
    * a deposit is in the wallet at once (the mock).
    */
   readonly settlesCollections: boolean;
+  /**
+   * True when no real money can arrive (the mock, or Monnify's sandbox). The deposit screen
+   * says so: tester feedback 2026-12-07 was real transfers sent to sandbox accounts.
+   */
+  readonly testMode: boolean;
   /** Move a stake from available to held. Returns the ledger transaction (null for 0). */
   hold(
     input: { key: string; userId: string; currency: string; amountMinor: number },
@@ -77,7 +82,13 @@ export interface WalletProviderPort {
     customerEmail?: string;
     bvn?: string;
     nin?: string;
-  }): Promise<{ bankName: string; accountNumber: string; accountName: string }>;
+  }): Promise<{
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    /** Further banks the same reserved account can be paid at (Monnify returns several). */
+    alternates?: Array<{ bankName: string; accountNumber: string }>;
+  }>;
 
   /** Bank account name enquiry, before a payout destination is saved. */
   resolveBankAccount(input: {
