@@ -49,6 +49,8 @@ describe('Sprint 18 - wallet core', () => {
   const flagIds: string[] = [];
   let phone = Math.floor(Math.random() * 1_000_000);
 
+  let slot = 0;
+
   async function player(name: string) {
     const id = uuidv7();
     await db.insert(schema.users).values({
@@ -93,8 +95,9 @@ describe('Sprint 18 - wallet core', () => {
       gameKey,
       formatKey,
       rules: '',
-      startsAt: new Date(Date.now() + 2 * 3600_000).toISOString(),
-      endsAt: new Date(Date.now() + 3 * 3600_000).toISOString(),
+      // A slot of its own: a player cannot have two matches at the same time.
+      startsAt: new Date(Date.now() + (2 + 2 * slot) * 3600_000).toISOString(),
+      endsAt: new Date(Date.now() + (3 + 2 * slot++) * 3600_000).toISOString(),
       stakeAmountMinor,
       currency: CUR,
     });

@@ -1,4 +1,5 @@
 export { Avatar } from './avatar';
+export { PresenceBadge, presenceLabel } from './presence-badge';
 export { RatingBadge, RankTierBadge, ReputationBadge } from './badges';
 export type { ReputationLevel, TierLevel } from './badges';
 export { Banner } from './banner';

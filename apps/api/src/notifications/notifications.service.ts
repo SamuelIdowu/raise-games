@@ -45,6 +45,7 @@ import {
   type OutboundMessage,
   type PushChannel,
 } from './channels';
+import { expiringNoticeLeadMs, lagosClock } from '../challenges/acceptance';
 
 export type Channel = 'push' | 'email';
 
@@ -53,6 +54,9 @@ export const NOTIFICATION_EVENT_TYPES = new Set([
   'challenge.created',
   'challenge.accepted',
   'challenge.declined',
+  'challenge.cancelled',
+  'challenge.expired',
+  'match.voided',
   'result.submitted',
   'noshow.reported',
   'match.confirmed',
@@ -188,7 +192,7 @@ export class NotificationsService implements OnModuleInit {
           ? (p.targetPlayerIds as unknown[]).filter((x): x is string => typeof x === 'string')
           : [];
         const targets = group.length > 0 ? group : [str('targetPlayerId')].filter(Boolean);
-        if (targets.length === 0) return [];
+        if (targets.length === 0) return this.boardDrafts(str('challengeId')!, key);
         const ctx = await this.challengeContext(str('challengeId')!);
         const from = await this.nameOf(ctx.posterId);
         return targets.map((userId) => ({
@@ -224,6 +228,81 @@ export class NotificationsService implements OnModuleInit {
             params: { opponent: await this.nameOf(str('declinedBy')), game: ctx.game },
           },
         ];
+      }
+      case 'challenge.expired': {
+        const ctx = await this.challengeContext(str('challengeId')!);
+        if (ctx.competitionId) return [];
+        return [
+          {
+            userId: ctx.posterId,
+            type: 'challenge_expired',
+            sourceKey: key,
+            params: { game: ctx.game, refunded: ctx.stake > 0 ? 1 : 0 },
+          },
+        ];
+      }
+      case 'challenge.cancelled': {
+        const ctx = await this.challengeContext(str('challengeId')!);
+        if (ctx.competitionId) return [];
+        const matchId = str('matchId');
+        if (p.lateCancel === true && matchId) {
+          // An agreed match was called off: the other player must know.
+          const by = str('cancelledBy');
+          const opponent = await this.nameOf(by);
+          return (await this.sidesOf(matchId))
+            .filter((u) => u !== by)
+            .map((userId) => ({
+              userId,
+              type: 'match_cancelled' as const,
+              sourceKey: key,
+              params: { opponent, game: ctx.game, matchId },
+            }));
+        }
+        const from = await this.nameOf(ctx.posterId);
+        const drafts: Draft[] = (await this.unansweredTargets(str('challengeId')!)).map(
+          (userId) => ({
+            userId,
+            type: 'challenge_cancelled' as const,
+            sourceKey: key,
+            params: {
+              from,
+              game: ctx.game,
+              reason: typeof p.reason === 'string' ? p.reason : null,
+            },
+          }),
+        );
+        if (p.reason === 'overlap') {
+          drafts.push({
+            userId: ctx.posterId,
+            type: 'challenge_closed',
+            sourceKey: key,
+            params: {
+              game: ctx.game,
+              time: lagosClock(ctx.startsAt),
+              refunded: ctx.stake > 0 ? 1 : 0,
+            },
+          });
+        }
+        return drafts;
+      }
+      case 'match.voided': {
+        if (p.reason !== 'unplayed') return []; // moderator voids are explained in the room
+        const matchId = str('matchId') ?? event.subjectId;
+        const sides = await this.sidesOf(matchId);
+        const game = await this.gameOfMatch(matchId);
+        const names = new Map(
+          await Promise.all(sides.map(async (u) => [u, await this.nameOf(u)] as const)),
+        );
+        return sides.map((userId) => ({
+          userId,
+          type: 'match_voided_unplayed' as const,
+          sourceKey: key,
+          params: {
+            game,
+            matchId,
+            opponent: names.get(sides.find((u) => u !== userId) ?? '') ?? 'your opponent',
+          },
+        }));
       }
       case 'result.submitted':
       case 'noshow.reported': {
@@ -465,12 +544,90 @@ export class NotificationsService implements OnModuleInit {
 
   private async challengeContext(challengeId: string) {
     const [row] = await db
-      .select({ posterId: schema.challenges.posterId, game: schema.games.name })
+      .select({
+        posterId: schema.challenges.posterId,
+        game: schema.games.name,
+        gameId: schema.challenges.gameId,
+        targetPlayerId: schema.challenges.targetPlayerId,
+        competitionId: schema.challenges.competitionId,
+        stake: schema.challenges.stakeAmountMinor,
+        startsAt: schema.challenges.startsAt,
+      })
       .from(schema.challenges)
       .innerJoin(schema.games, eq(schema.games.id, schema.challenges.gameId))
       .where(eq(schema.challenges.id, challengeId));
     if (!row) throw new Error(`challenge ${challengeId} not found`);
     return row;
+  }
+
+  /** Invited players (direct target or group members) who have not declined. */
+  private async unansweredTargets(challengeId: string): Promise<string[]> {
+    const [c] = await db
+      .select({ targetPlayerId: schema.challenges.targetPlayerId })
+      .from(schema.challenges)
+      .where(eq(schema.challenges.id, challengeId));
+    const group = await db
+      .select({ userId: schema.challengeTargets.userId })
+      .from(schema.challengeTargets)
+      .where(
+        and(
+          eq(schema.challengeTargets.challengeId, challengeId),
+          isNull(schema.challengeTargets.declinedAt),
+        ),
+      );
+    if (group.length > 0) return group.map((g) => g.userId);
+    return c?.targetPlayerId ? [c.targetPlayerId] : [];
+  }
+
+  /**
+   * Open-board challenge → players of that game who switched on "new challenges" alerts.
+   * Batched per game (groupKey): while one is unread, later ones update it in place and
+   * are not pushed again, so a busy board sends at most one push until it is opened.
+   */
+  private async boardDrafts(challengeId: string, sourceKey: string): Promise<Draft[]> {
+    const ctx = await this.challengeContext(challengeId);
+    if (ctx.competitionId) return [];
+    const rows = await db
+      .select({ userId: schema.notificationPreferences.userId })
+      .from(schema.notificationPreferences)
+      .innerJoin(
+        schema.gameProfiles,
+        and(
+          eq(schema.gameProfiles.userId, schema.notificationPreferences.userId),
+          eq(schema.gameProfiles.gameId, ctx.gameId),
+        ),
+      )
+      .where(
+        and(
+          eq(schema.notificationPreferences.type, 'board_challenge_new'),
+          or(
+            eq(schema.notificationPreferences.push, true),
+            eq(schema.notificationPreferences.email, true),
+          ),
+          sql`${schema.notificationPreferences.userId} <> ${ctx.posterId}`,
+          sql`not exists (select 1 from user_blocks ub where (ub.blocker_id = ${ctx.posterId} and ub.blocked_id = ${schema.notificationPreferences.userId}) or (ub.blocker_id = ${schema.notificationPreferences.userId} and ub.blocked_id = ${ctx.posterId}))`,
+        ),
+      )
+      .limit(500);
+    if (rows.length === 0) return [];
+    const from = await this.nameOf(ctx.posterId);
+    return rows.map((r) => ({
+      userId: r.userId,
+      type: 'board_challenge_new' as const,
+      sourceKey,
+      params: { from, game: ctx.game },
+      groupKey: `board:${ctx.gameId}`,
+    }));
+  }
+
+  private async gameOfMatch(matchId: string): Promise<string> {
+    const [row] = await db
+      .select({ game: schema.games.name })
+      .from(schema.matches)
+      .innerJoin(schema.challenges, eq(schema.challenges.id, schema.matches.challengeId))
+      .innerJoin(schema.games, eq(schema.games.id, schema.challenges.gameId))
+      .where(eq(schema.matches.id, matchId));
+    return row?.game ?? 'Your match';
   }
 
   private async sidesOf(matchId: string): Promise<string[]> {
@@ -561,9 +718,12 @@ export class NotificationsService implements OnModuleInit {
           ),
         )
         .limit(1);
+      // A redelivered event (outbox retry, or a fan-out that failed midway) must not count
+      // twice: the grouped row remembers the last event it counted.
+      if (open && (open.params as Params | null)?.lastKey === draft.sourceKey) return null;
       if (open) {
         const count = open.groupCount + 1;
-        const params = { ...draft.params, count };
+        const params = { ...draft.params, count, lastKey: draft.sourceKey };
         const text = render(draft.type, params);
         const [row] = await db
           .update(schema.notifications)
@@ -576,7 +736,8 @@ export class NotificationsService implements OnModuleInit {
       }
     }
 
-    const text = render(draft.type, draft.params);
+    const params = draft.groupKey ? { ...draft.params, lastKey: draft.sourceKey } : draft.params;
+    const text = render(draft.type, params);
     const [row] = await db
       .insert(schema.notifications)
       .values({
@@ -584,7 +745,7 @@ export class NotificationsService implements OnModuleInit {
         userId: draft.userId,
         type: draft.type,
         sourceKey: draft.sourceKey,
-        params: draft.params,
+        params,
         title: text.title,
         body: text.body,
         link: text.link,
@@ -729,19 +890,26 @@ export class NotificationsService implements OnModuleInit {
     }
   }
 
-  /** Challenges expiring within the hour (F11.2 "challenge expiring"). Idempotent per challenge. */
+  /**
+   * Challenges about to expire (F11.2 "challenge expiring"): the poster, and invited players
+   * who have not answered. The lead time scales with the window (acceptance.ts), so short
+   * challenges are warned later. Idempotent per challenge and recipient.
+   */
   async notifyExpiring(now: Date = new Date()): Promise<number> {
     const soon = await db
       .select({
         id: schema.challenges.id,
         posterId: schema.challenges.posterId,
         game: schema.games.name,
+        createdAt: schema.challenges.createdAt,
+        deadline: schema.challenges.acceptanceDeadline,
       })
       .from(schema.challenges)
       .innerJoin(schema.games, eq(schema.games.id, schema.challenges.gameId))
       .where(
         and(
           eq(schema.challenges.status, 'open'),
+          isNull(schema.challenges.competitionId),
           gt(schema.challenges.acceptanceDeadline, now),
           lt(schema.challenges.acceptanceDeadline, new Date(now.getTime() + 3_600_000)),
         ),
@@ -749,13 +917,66 @@ export class NotificationsService implements OnModuleInit {
       .limit(500);
     let created = 0;
     for (const c of soon) {
-      const n = await this.create({
-        userId: c.posterId,
-        type: 'challenge_expiring',
-        sourceKey: `expiring:${c.id}`,
-        params: { game: c.game },
-      });
-      if (n) created += 1;
+      const left = c.deadline.getTime() - now.getTime();
+      if (left > expiringNoticeLeadMs(c.createdAt, c.deadline)) continue;
+      const minutes = Math.max(1, Math.round(left / 60_000));
+      const from = await this.nameOf(c.posterId);
+      const recipients: Draft[] = [
+        {
+          userId: c.posterId,
+          type: 'challenge_expiring',
+          sourceKey: `expiring:${c.id}`,
+          params: { game: c.game, minutes },
+        },
+        ...(await this.unansweredTargets(c.id)).map((userId) => ({
+          userId,
+          type: 'challenge_expiring' as const,
+          sourceKey: `expiring:${c.id}`,
+          params: { game: c.game, minutes, from, role: 'target' },
+        })),
+      ];
+      for (const draft of recipients) {
+        if (await this.create(draft)) created += 1;
+      }
+    }
+    return created;
+  }
+
+  /**
+   * Matches nobody has played, two hours before they are voided (deadline = result
+   * deadline, or start + 24h). Idempotent per match and player.
+   */
+  async notifyUnplayed(now: Date = new Date()): Promise<number> {
+    const rows = await db.execute<{ id: string; deadline: Date; game: string }>(sql`
+      select m.id, coalesce(m.result_deadline, m.scheduled_start_at + interval '24 hours') as deadline,
+             g.name as game
+      from matches m
+      join challenges c on c.id = m.challenge_id
+      join games g on g.id = c.game_id
+      where m.status in ('accepted', 'in_progress', 'awaiting_result')
+        and m.competition_id is null
+        and not exists (select 1 from result_submissions rs where rs.match_id = m.id)
+        and coalesce(m.result_deadline, m.scheduled_start_at + interval '24 hours')
+            between ${now} and ${new Date(now.getTime() + 2 * 3_600_000)}
+      limit 500`);
+    let created = 0;
+    for (const m of rows.rows) {
+      const sides = await this.sidesOf(m.id);
+      for (const userId of sides) {
+        const opponent = await this.nameOf(sides.find((u) => u !== userId) ?? null);
+        const n = await this.create({
+          userId,
+          type: 'match_unplayed_warning',
+          sourceKey: `unplayed:${m.id}`,
+          params: {
+            game: m.game,
+            opponent,
+            matchId: m.id,
+            deadline: new Date(m.deadline).toISOString(),
+          },
+        });
+        if (n) created += 1;
+      }
     }
     return created;
   }

@@ -99,6 +99,7 @@ describe('MonnifyAdapter', () => {
       bankName: 'Moniepoint MFB',
       accountNumber: '5000000001',
       accountName: 'Chidi Okafor',
+      alternates: [],
     });
     const post = calls.find((c) => c.method === 'POST' && c.path.includes('reserved-accounts'))!;
     expect(post.body).toMatchObject({
@@ -108,6 +109,38 @@ describe('MonnifyAdapter', () => {
       customerEmail: 'chidi@example.com',
       getAllAvailableBanks: true,
     });
+  });
+
+  it('returns every bank the reserved account can be paid at', async () => {
+    const { a } = adapter({
+      'POST /api/v2/bank-transfer/reserved-accounts': () =>
+        ok({
+          accountReference: 'raise-u2-NGN',
+          accountName: 'Ada Obi',
+          accounts: [
+            { bankName: 'Moniepoint MFB', accountNumber: '5000000002' },
+            { bankName: 'Wema bank', accountNumber: '7000000002' },
+          ],
+        }),
+    });
+    const ch = await a.createDepositChannel({
+      reference: 'raise-u2-NGN',
+      userId: 'u2',
+      currency: 'NGN',
+      accountName: 'Ada Obi',
+    });
+    expect(ch.accountNumber).toBe('5000000002');
+    expect(ch.alternates).toEqual([{ bankName: 'Wema bank', accountNumber: '7000000002' }]);
+  });
+
+  it('is in test mode only against the sandbox', () => {
+    expect(adapter({}).a.testMode).toBe(/sandbox/i.test(config.baseUrl));
+    const live = new MonnifyAdapter(
+      {} as LedgerService,
+      { ...config, baseUrl: 'https://api.monnify.com' },
+      fakeMonnify(login).impl,
+    );
+    expect(live.testMode).toBe(false);
   });
 
   it('sends naira amounts from the merchant wallet; a refusal fails, a 5xx stays unknown', async () => {

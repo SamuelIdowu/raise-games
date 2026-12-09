@@ -13,6 +13,10 @@ export interface DepositChannelDto {
   bankName: string;
   accountNumber: string;
   accountName: string;
+  /** Every bank the player can pay into, the primary first. Any bank app can send to each. */
+  accounts: Array<{ bankName: string; accountNumber: string }>;
+  /** No real money can arrive (mock or sandbox): the screen must say so. */
+  testMode: boolean;
 }
 
 /**
@@ -55,8 +59,8 @@ export class DepositsService {
       });
     }
     const provider = await this.providers.resolve(u.state);
-    const existing = await this.find(userId, provider.name, currency);
-    if (existing) return existing;
+    const existing = await this.find(userId, provider.name, currency, provider.testMode);
+    if (existing && existing.alternatesKnown) return existing.dto;
 
     // Sprint 23: the verified BVN/NIN (CBN rule for reserved accounts), decrypted only here.
     const [identity] = await db
@@ -65,14 +69,33 @@ export class DepositsService {
       .where(eq(schema.kycIdentities.userId, userId));
     const idNumber = identity ? open(secretBoxKey(env), identity.enc) : null;
     const reference = `raise-${userId}-${currency}`;
-    const created = await provider.createDepositChannel({
+    const request = {
       reference,
       userId,
       currency,
-      accountName: u.verifiedName ?? u.displayName ?? 'RAISE player',
+      accountName: existing?.dto.accountName ?? u.verifiedName ?? u.displayName ?? 'RAISE player',
       ...(u.email && u.emailVerifiedAt ? { customerEmail: u.email } : {}),
       ...(identity && idNumber ? { [identity.idType]: idNumber } : {}),
-    });
+    };
+    if (existing) {
+      // Made before alternates were stored: ask once (a lookup by reference, same identity).
+      const again = await provider.createDepositChannel(request).catch(() => null);
+      // Only trust the answer if it is the same reservation; otherwise keep the one account.
+      const alternates =
+        again && again.accountNumber === existing.dto.accountNumber ? (again.alternates ?? []) : [];
+      await db
+        .update(schema.depositChannels)
+        .set({ alternateAccounts: alternates })
+        .where(
+          and(
+            eq(schema.depositChannels.userId, userId),
+            eq(schema.depositChannels.provider, provider.name),
+            eq(schema.depositChannels.currency, currency),
+          ),
+        );
+      return (await this.find(userId, provider.name, currency, provider.testMode))!.dto;
+    }
+    const created = await provider.createDepositChannel(request);
     await db
       .insert(schema.depositChannels)
       .values({
@@ -81,17 +104,21 @@ export class DepositsService {
         provider: provider.name,
         currency,
         reference,
-        ...created,
+        bankName: created.bankName,
+        accountNumber: created.accountNumber,
+        accountName: created.accountName,
+        alternateAccounts: created.alternates ?? [],
       })
       .onConflictDoNothing();
-    return (await this.find(userId, provider.name, currency))!;
+    return (await this.find(userId, provider.name, currency, provider.testMode))!.dto;
   }
 
   private async find(
     userId: string,
     provider: string,
     currency: string,
-  ): Promise<DepositChannelDto | null> {
+    testMode: boolean,
+  ): Promise<{ dto: DepositChannelDto; alternatesKnown: boolean } | null> {
     const [c] = await db
       .select()
       .from(schema.depositChannels)
@@ -102,14 +129,19 @@ export class DepositsService {
           eq(schema.depositChannels.currency, currency),
         ),
       );
-    return c
-      ? {
-          provider: c.provider,
-          currency: c.currency,
-          bankName: c.bankName,
-          accountNumber: c.accountNumber,
-          accountName: c.accountName,
-        }
-      : null;
+    if (!c) return null;
+    const primary = { bankName: c.bankName, accountNumber: c.accountNumber };
+    return {
+      alternatesKnown: c.alternateAccounts !== null,
+      dto: {
+        provider: c.provider,
+        currency: c.currency,
+        bankName: c.bankName,
+        accountNumber: c.accountNumber,
+        accountName: c.accountName,
+        accounts: [primary, ...(c.alternateAccounts ?? [])],
+        testMode,
+      },
+    };
   }
 }

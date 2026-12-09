@@ -3,6 +3,7 @@ import { Worker, type Job } from 'bullmq';
 import { redisForBullMQ } from '../cache/redis';
 import { ResultsService } from './results.service';
 import { matchDeadlineQueueName, type MatchDeadlineJobData } from './match-deadline.queue';
+import { voidUnplayedMatches } from './match-unplayed';
 
 /** How often the DB sweeper re-checks confirmation deadlines (PRD: fire within 1 minute). */
 const SWEEP_INTERVAL_MS = 30_000;
@@ -42,6 +43,9 @@ export class MatchDeadlineWorker implements OnModuleInit, OnModuleDestroy {
       const ids = await this.matches.resolveDueConfirmations();
       if (ids.length > 0)
         this.logger.log(`Sweeper resolved ${ids.length} confirmation deadline(s)`);
+      // Matches nobody played: void and refund once the result deadline passes.
+      const voided = await voidUnplayedMatches();
+      if (voided.length > 0) this.logger.log(`Sweeper voided ${voided.length} unplayed match(es)`);
       return ids;
     } catch (err) {
       this.logger.error(`Confirmation deadline sweep failed: ${String(err)}`);

@@ -1,14 +1,16 @@
 'use client';
 
 import { useId, useMemo, useState } from 'react';
-import { challengesApi, type Game } from '@raise/api-client';
+import { challengesApi, type AcceptanceWindow, type Game } from '@raise/api-client';
 import Link from 'next/link';
 import { Banner, Button, Icon, Input, Select, Sheet, useToast } from '@/components/ui';
 import { formatBps, formatMinor, parseMajorToMinor } from '@/lib/money';
 import { STAKING_CLOSED_COPY, bandFor, stakeTerms, useStaking } from '@/lib/staking';
-import { formatTimeWindow } from '@/lib/time';
+import { formatAbsolute, formatTimeWindow } from '@/lib/time';
+import { closesAt, windowsFor } from '@/lib/acceptance';
 import { PlayerPicker, type PickedPlayer } from './player-picker';
 import { useNow } from '@/lib/use-now';
+import { offerPushNotifications } from '@/components/shell/LiveNotifications';
 
 export const RULES_MAX = 2000;
 const DURATIONS = [
@@ -97,6 +99,7 @@ export function CreateChallengeSheet({
   const [date, setDate] = useState(initial.date);
   const [time, setTime] = useState(initial.time);
   const [duration, setDuration] = useState(60);
+  const [openFor, setOpenFor] = useState<AcceptanceWindow>('until_start');
   const [rules, setRules] = useState('');
   const [step, setStep] = useState<'form' | 'summary'>('form');
   const [busy, setBusy] = useState(false);
@@ -136,6 +139,13 @@ export function CreateChallengeSheet({
     : startsAt.getTime() <= now + 5 * 60_000
       ? 'Start at least 5 minutes from now'
       : null;
+  const windows = windowsFor(now, startsAt?.getTime() ?? null);
+  // A shorter start time can rule out the window picked earlier: fall back to "until start".
+  const acceptWindow: AcceptanceWindow = windows.some((w) => w.value === openFor)
+    ? openFor
+    : 'until_start';
+  const closes = startsAt ? new Date(closesAt(now, startsAt.getTime(), acceptWindow)) : null;
+  const closesLabel = closes ? formatAbsolute(closes.toISOString()) : null;
   const rulesTooLong = [...rules].length > RULES_MAX;
   const audienceError =
     audience === 'direct' && picked.length !== 1
@@ -160,6 +170,7 @@ export function CreateChallengeSheet({
         rules: rules.trim() || undefined,
         startsAt: startsAt.toISOString(),
         endsAt: endsAt.toISOString(),
+        acceptanceWindow: acceptWindow,
         targetPlayerId: direct?.userId,
         targetPlayerIds: audience === 'group' ? picked.map((p) => p.userId) : undefined,
         idempotencyKey,
@@ -173,9 +184,12 @@ export function CreateChallengeSheet({
             : 'Challenge posted',
         description: staked
           ? `Your stake of ${formatMinor(stakeMinor!)} is held until the match is settled.`
-          : 'It stays open for 48 hours.',
+          : closesLabel
+            ? `Open for accepts until ${closesLabel}.`
+            : undefined,
         variant: 'status',
       });
+      offerPushNotifications();
       onCreated(id);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not post the challenge');
@@ -341,6 +355,23 @@ export function CreateChallengeSheet({
               options={DURATIONS.map((d) => ({ value: String(d.minutes), label: d.label }))}
               onChange={(v) => setDuration(Number(v))}
             />
+            <div className="sm:col-span-3">
+              <Select
+                label="Open for"
+                value={acceptWindow}
+                options={windows.map((w) => ({
+                  value: w.value,
+                  label: w.value === 'until_start' ? 'Until it starts (max 24 hours)' : w.label,
+                }))}
+                onChange={(v) => setOpenFor(v as AcceptanceWindow)}
+              />
+              {closesLabel && !startError ? (
+                <p className="mt-1 text-caption text-fg-muted">
+                  Players can accept until {closesLabel}. After that it expires
+                  {staked ? ' and your stake comes back' : ''}.
+                </p>
+              ) : null}
+            </div>
             {startError ? (
               <p
                 id={`${ids}-start-err`}
@@ -438,10 +469,11 @@ export function CreateChallengeSheet({
           <Row label="Game" value={`${game?.name} · ${format?.name}`} />
           {startsAt && endsAt ? (
             <Row
-              label="When"
+              label="Play"
               value={formatTimeWindow(startsAt.toISOString(), endsAt.toISOString())}
             />
           ) : null}
+          {closesLabel ? <Row label="Open until" value={closesLabel} /> : null}
           <Row label="Stake" value={staked ? `${formatMinor(stakeMinor!)} each` : 'Free'} />
           {staked ? (
             <>
@@ -451,8 +483,9 @@ export function CreateChallengeSheet({
           ) : null}
           <Row label="Rules" value={rules.trim() || 'Standard format rules'} />
           <p className="pt-2 text-caption text-fg-muted">
-            The challenge stays open for 48 hours. You can cancel it until someone accepts;
-            cancelling after that costs reputation.
+            Nobody can accept after {closesLabel ?? 'the start time'}. You can cancel it until
+            someone accepts; cancelling after that costs reputation. If it is accepted, your other
+            open challenges at the same time close automatically.
             {staked
               ? ' Your stake is held now and comes back if nobody accepts or you cancel first.'
               : ''}

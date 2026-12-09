@@ -22,3 +22,6 @@ overrides:
   # cross-spawn 7.0.x a Windows batch-file command injection. Patched lines until upstream bumps.
   engine.io: ^6.6.12
   cross-spawn: ^7.1.0
+  # Security: ws 8.x <8.23.0 has a memory-exhaustion DoS via unbounded automatic pong
+  # responses (GHSA-37g9-w4hg-h9qr); socket.io-adapter and engine.io-client pin older 8.x.
+  'ws@>=8.0.0 <8.23.0': ^8.23.0

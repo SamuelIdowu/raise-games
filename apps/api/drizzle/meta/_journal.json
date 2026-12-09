@@ -232,6 +232,20 @@
       "when": 1796136623316,
       "tag": "0032_ledger_settlement_treasury",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796603770079,
+      "tag": "0033_player_presence",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796604226352,
+      "tag": "0034_deposit_alternate_accounts",
+      "breakpoints": true
     }
   ]
 }

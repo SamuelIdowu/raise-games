@@ -5,9 +5,12 @@ import { cursorSchemas, decodeCursor, encodeCursor } from '../shared/cursor';
 import { escapeLike } from '../shared/like';
 import { rankTierForRating, rankTierLabel, rankTierRange } from '../shared/ranks';
 import type { PlayerSearchQuery } from './players.schemas';
+import { presenceFor, type Presence } from '../presence/presence';
 
 export interface PlayerCardDto {
   userId: string;
+  /** Online / last seen as the viewer may see it; null when hidden. */
+  presence: Presence | null;
   username: string;
   game: { key: string; name: string };
   inGameId: string;
@@ -91,11 +94,16 @@ export class PlayersService {
     const hasMore = rows.length > query.limit;
     const last = page[page.length - 1];
 
+    const presence = await presenceFor(
+      viewerId,
+      page.map((row) => row.userId),
+    );
     return {
       items: page.map((row) => {
         const rankTier = rankTierForRating(row.rating);
         return {
           userId: row.userId,
+          presence: presence.get(row.userId) ?? null,
           username: row.username ?? row.inGameId,
           game: { key: row.gameKey, name: row.gameName },
           inGameId: row.inGameId,

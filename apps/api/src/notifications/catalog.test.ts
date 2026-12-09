@@ -30,6 +30,35 @@ describe('notification catalog', () => {
     expect(out.body).not.toContain('secret');
   });
 
+  it('words the expiring notice for the poster and for invited players', () => {
+    expect(render('challenge_expiring', { game: 'FIFA', minutes: 12 }).body).toBe(
+      'FIFA closes in the next 12 minutes if nobody accepts.',
+    );
+    const target = render('challenge_expiring', { game: 'FIFA', from: 'Ada', role: 'target' });
+    expect(target.title).toBe("Ada's challenge expires soon");
+    expect(target.body).toBe('FIFA. Accept or decline within the hour.');
+  });
+
+  it('mentions the refund only when a stake was held', () => {
+    expect(render('challenge_expired', { game: 'FIFA', refunded: 1 }).body).toContain(
+      'stake is back',
+    );
+    expect(render('challenge_expired', { game: 'FIFA', refunded: 0 }).body).not.toContain('stake');
+  });
+
+  it('batches new board challenges per game', () => {
+    expect(render('board_challenge_new', { game: 'FIFA', from: 'Ada', count: 1 }).title).toBe(
+      'New FIFA challenge from Ada',
+    );
+    expect(render('board_challenge_new', { game: 'FIFA', count: 3 }).title).toBe(
+      '3 new FIFA challenges',
+    );
+  });
+
+  it('keeps new board challenges opt-in', () => {
+    expect(CATALOG.board_challenge_new.defaults).toEqual({ push: false, email: false });
+  });
+
   it('marks dispute, no-show and sanction notifications critical', () => {
     expect(CATALOG.dispute_ruled.critical).toBe(true);
     expect(CATALOG.no_show_reported.critical).toBe(true);

@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Worker, type Job } from 'bullmq';
-import { and, eq, lte, sql, type SQL } from 'drizzle-orm';
+import { and, eq, lte, or, sql, type SQL } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { redisForBullMQ } from '../cache/redis';
 import { db, schema } from '../db/client';
@@ -31,7 +31,8 @@ export async function expireDueChallenges(extra?: SQL): Promise<string[]> {
       .where(
         and(
           eq(schema.challenges.status, 'open'),
-          lte(schema.challenges.acceptanceDeadline, now),
+          // Past its deadline, or past its start (older 48h challenges can outlive it).
+          or(lte(schema.challenges.acceptanceDeadline, now), lte(schema.challenges.startsAt, now)),
           extra,
         ),
       )

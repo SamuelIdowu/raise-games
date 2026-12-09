@@ -1,4 +1,5 @@
 import { rankTierForRating, rankTierLabel } from '../shared/ranks';
+import type { Presence } from '../presence/presence';
 
 export interface ChallengeCardRow {
   id: string;
@@ -55,6 +56,8 @@ export interface ChallengeCardDto {
     draws: number;
     record: string;
     reputation: 'new';
+    /** Online / last seen, as the viewer may see it; null when hidden. Filled by the service. */
+    presence?: Presence | null;
   };
   stake: {
     amountMinor: number;

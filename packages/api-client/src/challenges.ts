@@ -1,4 +1,5 @@
 import { apiFetch } from './fetch';
+import type { Presence } from './presence';
 
 export interface ChallengeCard {
   id: string;
@@ -20,6 +21,8 @@ export interface ChallengeCard {
     draws: number;
     record: string;
     reputation: 'new';
+    /** Online / last seen; null when hidden. */
+    presence?: Presence | null;
   };
   stake: {
     amountMinor: number;
@@ -71,12 +74,17 @@ export interface BoardResponse {
   needsActionCount: number;
 }
 
+export const ACCEPTANCE_WINDOWS = ['30m', '1h', '3h', '12h', '24h', 'until_start'] as const;
+export type AcceptanceWindow = (typeof ACCEPTANCE_WINDOWS)[number];
+
 export interface CreateChallengeRequest {
   gameKey: string;
   formatKey: string;
   rules?: string;
   startsAt: string;
   endsAt: string;
+  /** How long it stays open for someone to accept; never past startsAt. Default until start (max 24h). */
+  acceptanceWindow?: AcceptanceWindow;
   targetPlayerId?: string;
   /** Group challenge: 2-10 players; the first to accept plays. */
   targetPlayerIds?: string[];

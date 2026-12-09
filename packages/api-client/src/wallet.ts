@@ -37,6 +37,10 @@ export interface DepositAccount {
   bankName: string;
   accountNumber: string;
   accountName: string;
+  /** Every bank to pay into, the primary first. */
+  accounts: Array<{ bankName: string; accountNumber: string }>;
+  /** Test environment: real transfers cannot arrive. */
+  testMode: boolean;
 }
 
 export type NameMatch = 'match' | 'mismatch' | 'unknown';

@@ -66,6 +66,9 @@ describe('Sprint 11 - notifications', () => {
     opts: { targetPlayerId?: string; deadlineInMs?: number } = {},
   ) {
     const id = uuidv7();
+    // Posted a day ago, so a deadline under an hour away is inside the one-hour warning
+    // (the warning lead scales with how long the challenge was open).
+    const createdAt = new Date(Date.now() - 24 * 3600_000);
     await db.insert(schema.challenges).values({
       id,
       gameId,
@@ -76,6 +79,7 @@ describe('Sprint 11 - notifications', () => {
       startsAt: new Date(Date.now() + 7200_000),
       endsAt: new Date(Date.now() + 10_800_000),
       acceptanceDeadline: new Date(Date.now() + (opts.deadlineInMs ?? 48 * 3600_000)),
+      createdAt,
     });
     challengeIds.push(id);
     return id;

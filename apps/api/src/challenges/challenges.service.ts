@@ -30,6 +30,9 @@ import type { BoardQuery, CreateChallengeRequest } from './challenges.schemas';
 import { v7 as uuidv7 } from 'uuid';
 import { assertCanPlay } from '../moderation/standing';
 import { WalletService } from '../wallet/wallet.service';
+import type { Tx } from '../db/tx';
+import { acceptanceDeadlineFor, lagosClock } from './acceptance';
+import { presenceFor } from '../presence/presence';
 
 export interface BoardResult {
   items: ChallengeCardDto[];
@@ -37,8 +40,105 @@ export interface BoardResult {
   needsActionCount: number;
 }
 
+/** Match states in which a player is committed to a time slot. */
+const LIVE_MATCH_STATES = [
+  'accepted',
+  'in_progress',
+  'awaiting_result',
+  'awaiting_confirmation',
+] as const;
+
+/**
+ * A live match of this player whose play window overlaps [startsAt, endsAt), if any.
+ * A player cannot be in two matches at once (tester feedback 2026-12-07).
+ */
+async function liveMatchOverlapping(
+  q: typeof db | Tx,
+  userId: string,
+  startsAt: Date,
+  endsAt: Date,
+): Promise<{ startsAt: Date; endsAt: Date } | null> {
+  const [row] = await q
+    .select({ startsAt: schema.challenges.startsAt, endsAt: schema.challenges.endsAt })
+    .from(schema.matchSides)
+    .innerJoin(schema.matches, eq(schema.matches.id, schema.matchSides.matchId))
+    .innerJoin(schema.challenges, eq(schema.challenges.id, schema.matches.challengeId))
+    .where(
+      and(
+        eq(schema.matchSides.userId, userId),
+        inArray(schema.matches.status, [...LIVE_MATCH_STATES]),
+        lt(schema.challenges.startsAt, endsAt),
+        gt(schema.challenges.endsAt, startsAt),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+function overlapMessage(who: 'you' | 'poster', slot: { startsAt: Date; endsAt: Date }) {
+  const span = `${lagosClock(slot.startsAt)}–${lagosClock(slot.endsAt)}`;
+  return who === 'you'
+    ? `You already have a match ${span} that overlaps this time.`
+    : `The poster already has a match ${span} at this time.`;
+}
+
+/**
+ * When a match is agreed, the two players' other open challenges for an overlapping slot
+ * can no longer be honoured: close them in the same transaction. The `challenge.cancelled`
+ * event (reason `overlap`, no match) gives the poster's stake back and tells the poster
+ * and any invited players. Returns the closed ids so their expiry jobs can be dropped.
+ */
+async function closeOverlappingOpenChallenges(
+  tx: Tx,
+  input: {
+    userIds: string[];
+    exceptId: string;
+    matchId: string;
+    startsAt: Date;
+    endsAt: Date;
+    now: Date;
+  },
+): Promise<string[]> {
+  const closed = await tx
+    .update(schema.challenges)
+    .set({
+      status: 'cancelled',
+      cancelledAt: input.now,
+      version: sql`${schema.challenges.version} + 1`,
+      updatedAt: input.now,
+    })
+    .where(
+      and(
+        inArray(schema.challenges.posterId, input.userIds),
+        eq(schema.challenges.status, 'open'),
+        sql`${schema.challenges.id} <> ${input.exceptId}`,
+        isNull(schema.challenges.competitionId),
+        lt(schema.challenges.startsAt, input.endsAt),
+        gt(schema.challenges.endsAt, input.startsAt),
+      ),
+    )
+    .returning({ id: schema.challenges.id, posterId: schema.challenges.posterId });
+  if (closed.length > 0) {
+    await tx.insert(schema.outboxEvents).values(
+      closed.map((row) => ({
+        id: uuidv7(),
+        type: 'challenge.cancelled',
+        subjectId: row.id,
+        payload: {
+          challengeId: row.id,
+          cancelledBy: row.posterId,
+          lateCancel: false,
+          matchId: null,
+          reason: 'overlap',
+          overlapMatchId: input.matchId,
+        },
+      })),
+    );
+  }
+  return closed.map((row) => row.id);
+}
+
 const NEEDS_ACTION_WINDOW_MS = 24 * 60 * 60 * 1000;
-const ACCEPTANCE_WINDOW_MS = 48 * 60 * 60 * 1000; // 48 hours
 const TOURNAMENT_MATCH_MESSAGE =
   'This is a tournament match. Withdraw from the tournament instead, or report a no-show.';
 
@@ -117,6 +217,8 @@ export class ChallengesService {
     if (query.status === 'open') {
       conditions.push(eq(schema.challenges.status, 'open'));
       conditions.push(gt(schema.challenges.acceptanceDeadline, now));
+      // Older challenges (48h window) can outlive their start; they cannot be accepted.
+      conditions.push(gt(schema.challenges.startsAt, now));
     }
     if (query.minStake !== undefined) {
       conditions.push(gte(schema.challenges.stakeAmountMinor, query.minStake));
@@ -194,6 +296,7 @@ export class ChallengesService {
           eq(schema.challenges.posterId, viewerId),
           eq(schema.challenges.status, 'open'),
           gt(schema.challenges.acceptanceDeadline, now),
+          gt(schema.challenges.startsAt, now),
           lt(
             schema.challenges.acceptanceDeadline,
             new Date(now.getTime() + NEEDS_ACTION_WINDOW_MS),
@@ -219,10 +322,22 @@ export class ChallengesService {
               )
           ).map((r) => [r.gameId, r.rating]),
     );
+    const presence = await presenceFor(
+      viewerId,
+      page.map((row) => row.posterId),
+    );
     return {
-      items: page.map((row) =>
-        toChallengeCard(row, viewerId, now, groups.get(row.id), myRatings.get(row.gameId)),
-      ),
+      items: page.map((row) => {
+        const card = toChallengeCard(
+          row,
+          viewerId,
+          now,
+          groups.get(row.id),
+          myRatings.get(row.gameId),
+        );
+        card.poster.presence = presence.get(row.posterId) ?? null;
+        return card;
+      }),
       nextCursor:
         hasMore && last
           ? encodeCursor({ createdAt: last.createdAt.toISOString(), id: last.id })
@@ -350,6 +465,10 @@ export class ChallengesService {
     if ((openCount[0]?.value ?? 0) >= 5)
       throw new BadRequestException('Maximum 5 open challenges allowed');
 
+    // One player, one match at a time: no new challenge over a match already agreed.
+    const clash = await liveMatchOverlapping(db, posterId, startsAt, endsAt);
+    if (clash) throw new ConflictException(overlapMessage('you', clash));
+
     // Sanctions and fraud auto-limits (Sprint 12): suspended or limited players cannot post.
     await assertCanPlay(posterId);
     // Sprint 13: tier caps, restrictions and jurisdiction flags (a zero stake always passes
@@ -361,7 +480,7 @@ export class ChallengesService {
       input.stakeAmountMinor ?? 0,
     );
 
-    const acceptanceDeadline = new Date(Date.now() + ACCEPTANCE_WINDOW_MS);
+    const acceptanceDeadline = acceptanceDeadlineFor(now, startsAt, input.acceptanceWindow);
     const id = uuidv7();
 
     try {
@@ -541,6 +660,8 @@ export class ChallengesService {
           .limit(1)
       : [];
     const card = toChallengeCard(row, viewerId ?? '', now, group, mine?.rating);
+    card.poster.presence =
+      (await presenceFor(viewerId ?? null, [row.posterId])).get(row.posterId) ?? null;
     return {
       ...card,
       rules: row.rules,
@@ -572,6 +693,7 @@ export class ChallengesService {
         acceptedById: schema.challenges.acceptedById,
         gameId: schema.challenges.gameId,
         startsAt: schema.challenges.startsAt,
+        endsAt: schema.challenges.endsAt,
         acceptanceDeadline: schema.challenges.acceptanceDeadline,
         stakeAmountMinor: schema.challenges.stakeAmountMinor,
         currency: schema.challenges.currency,
@@ -597,6 +719,16 @@ export class ChallengesService {
     }
     if (c.status !== 'open') throw new ConflictException('Challenge is not open');
     if (c.acceptanceDeadline <= new Date()) throw new ConflictException('Challenge has expired');
+    // Older challenges (48h window) can outlive their start; nobody joins a match whose
+    // time has already come.
+    if (c.startsAt <= new Date()) {
+      throw new ConflictException("This challenge's start time has passed");
+    }
+    // Neither player can be booked into two matches at once.
+    const mine = await liveMatchOverlapping(db, acceptorId, c.startsAt, c.endsAt);
+    if (mine) throw new ConflictException(overlapMessage('you', mine));
+    const theirs = await liveMatchOverlapping(db, c.posterId, c.startsAt, c.endsAt);
+    if (theirs) throw new ConflictException(overlapMessage('poster', theirs));
     // Sprint 12: suspended or auto-limited players cannot accept either.
     await assertCanPlay(acceptorId);
     // Sprint 13: the acceptor puts up the same stake, so their caps apply too.
@@ -631,7 +763,21 @@ export class ChallengesService {
 
     const now = new Date();
     const matchId = uuidv7();
+    let closedForOverlap: string[] = [];
     const won = await db.transaction(async (tx) => {
+      // Serialise accepts per player (users rows, locked in id order so two accepts cannot
+      // deadlock), then re-check overlaps: the pre-check above runs outside this transaction,
+      // and two simultaneous accepts must not book one player into two matches.
+      await tx
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(inArray(schema.users.id, [c.posterId, acceptorId]))
+        .orderBy(schema.users.id)
+        .for('update');
+      const mineNow = await liveMatchOverlapping(tx, acceptorId, c.startsAt, c.endsAt);
+      if (mineNow) throw new ConflictException(overlapMessage('you', mineNow));
+      const theirsNow = await liveMatchOverlapping(tx, c.posterId, c.startsAt, c.endsAt);
+      if (theirsNow) throw new ConflictException(overlapMessage('poster', theirsNow));
       const claimed = await tx
         .update(schema.challenges)
         .set({
@@ -751,8 +897,17 @@ export class ChallengesService {
           payload: { matchId, challengeId, participants: [c.posterId, acceptorId] },
         },
       ]);
+      closedForOverlap = await closeOverlappingOpenChallenges(tx, {
+        userIds: [c.posterId, acceptorId],
+        exceptId: challengeId,
+        matchId,
+        startsAt: c.startsAt,
+        endsAt: c.endsAt,
+        now,
+      });
       return true;
     });
+    for (const id of closedForOverlap) await cancelChallengeExpiry(id);
 
     if (!won) {
       // Lost the race (or the deadline passed between read and write). A concurrent

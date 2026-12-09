@@ -1,0 +1,1 @@
+ALTER TABLE "deposit_channels" ADD COLUMN "alternate_accounts" jsonb;

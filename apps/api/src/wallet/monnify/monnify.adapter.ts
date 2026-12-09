@@ -70,6 +70,10 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
   readonly name = MONNIFY;
   /** Reserved-account payments reach the wallet (or the bank) only at settlement. */
   readonly settlesCollections = true;
+  /** Sandbox reserved accounts are not reachable from real banks. */
+  get testMode(): boolean {
+    return /sandbox/i.test(this.config.baseUrl);
+  }
   private readonly logger = new Logger('MonnifyAdapter');
   private banks: { at: number; list: Array<{ code: string; name: string }> } | null = null;
 
@@ -143,11 +147,12 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
 
   private toChannel(body: unknown, fallbackName: string) {
     const r = reservedAccount.parse(body);
-    const a = r.accounts[0]!;
+    const [a, ...rest] = r.accounts;
     return {
-      bankName: a.bankName,
-      accountNumber: a.accountNumber,
-      accountName: a.accountName ?? r.accountName ?? fallbackName,
+      bankName: a!.bankName,
+      accountNumber: a!.accountNumber,
+      accountName: a!.accountName ?? r.accountName ?? fallbackName,
+      alternates: rest.map((x) => ({ bankName: x.bankName, accountNumber: x.accountNumber })),
     };
   }
 

@@ -14,6 +14,14 @@ export const NOTIFICATION_TYPES = [
   'challenge_accepted',
   'challenge_declined',
   'challenge_expiring',
+  // Tester feedback 2026-12-07: every way a challenge or match ends is now told.
+  'challenge_expired',
+  'challenge_cancelled',
+  'challenge_closed',
+  'match_cancelled',
+  'board_challenge_new',
+  'match_unplayed_warning',
+  'match_voided_unplayed',
   'result_needs_confirmation',
   'result_auto_confirmed',
   'dispute_opened',
@@ -125,9 +133,96 @@ export const CATALOG: Record<NotificationType, CatalogEntry> = {
     defaults: { push: true, email: false },
     critical: false,
     icon: 'hourglass',
-    title: () => 'Your challenge expires soon',
-    body: (p) => `${p.game} closes in under an hour if nobody accepts.`,
+    // role "target": an invited player who has not answered yet.
+    title: (p) =>
+      p.role === 'target'
+        ? `${name(p, 'from')}'s challenge expires soon`
+        : 'Your challenge expires soon',
+    body: (p) =>
+      p.role === 'target'
+        ? `${p.game}. Accept or decline ${within(p)}.`
+        : `${p.game} closes ${within(p)} if nobody accepts.`,
     link: () => '/play',
+  },
+  challenge_expired: {
+    group: 'challenges',
+    defaults: { push: true, email: false },
+    critical: false,
+    icon: 'hourglass',
+    title: () => 'Your challenge expired',
+    body: (p) =>
+      `${p.game}. Nobody accepted in time.${p.refunded ? ' Your stake is back in your wallet.' : ''}`,
+    link: () => '/play',
+  },
+  challenge_cancelled: {
+    group: 'challenges',
+    defaults: { push: true, email: false },
+    critical: false,
+    icon: 'ban',
+    // reason: "overlap" (the poster got booked at that time), "account_deleted", or a withdrawal.
+    title: (p) =>
+      p.reason === 'overlap' || p.reason === 'account_deleted'
+        ? `${name(p, 'from')}'s challenge is no longer available`
+        : `${name(p, 'from')} withdrew their challenge`,
+    body: (p) =>
+      p.reason === 'overlap'
+        ? `${p.game}. They are now booked for a match at that time.`
+        : p.reason === 'account_deleted'
+          ? `${p.game}. The player closed their account.`
+          : `${p.game}. Nothing for you to do.`,
+    link: () => '/play',
+  },
+  challenge_closed: {
+    group: 'challenges',
+    defaults: { push: true, email: false },
+    critical: false,
+    icon: 'ban',
+    title: () => 'Your other challenge was closed',
+    body: (p) =>
+      `${p.game} at ${p.time} clashed with the match you just agreed.${p.refunded ? ' Its stake is back in your wallet.' : ''}`,
+    link: () => '/play',
+  },
+  match_cancelled: {
+    group: 'challenges',
+    defaults: { push: true, email: true },
+    critical: false,
+    icon: 'ban',
+    title: (p) => `${name(p)} cancelled your match`,
+    body: (p) => `${p.game}. Any stake you put up is back in your wallet.`,
+    link: (p) => `/matches/${p.matchId}`,
+  },
+  // Opt-in only: sent to players who switched it on, and batched per game while unread.
+  board_challenge_new: {
+    group: 'challenges',
+    defaults: { push: false, email: false },
+    critical: false,
+    icon: 'flag',
+    title: (p) =>
+      Number(p.count ?? 1) > 1
+        ? `${p.count} new ${p.game} challenges`
+        : `New ${p.game} challenge from ${name(p, 'from')}`,
+    body: () => 'Open the board to accept before someone else does.',
+    link: () => '/play',
+  },
+  match_unplayed_warning: {
+    group: 'results',
+    defaults: { push: true, email: true },
+    critical: false,
+    icon: 'hourglass',
+    title: () => 'Submit your result soon',
+    body: (p) =>
+      `${p.game} vs ${name(p)}. If no result is in by ${when(p.deadline)}, the match is voided and stakes are returned.`,
+    link: (p) => `/matches/${p.matchId}`,
+  },
+  match_voided_unplayed: {
+    group: 'results',
+    defaults: { push: true, email: false },
+    critical: false,
+    icon: 'ban',
+    title: () => 'Match voided: no result',
+    body: (p) =>
+      `${p.game} vs ${name(p)}. Nobody submitted a result in time, so any stake is back in your wallet.`,
+    link: (p) => `/matches/${p.matchId}`,
   },
   result_needs_confirmation: {
     group: 'results',
@@ -357,6 +452,12 @@ export const CATALOG: Record<NotificationType, CatalogEntry> = {
     link: () => '/tournaments',
   },
 };
+
+/** "in the next 12 minutes" / "within the hour". */
+function within(p: Params): string {
+  const m = Number(p.minutes);
+  return Number.isFinite(m) && m > 0 && m < 60 ? `in the next ${m} minutes` : 'within the hour';
+}
 
 /** ISO time → "Mon 2 Dec, 18:00" (Lagos), for tournament deadlines. */
 function when(iso: unknown): string {

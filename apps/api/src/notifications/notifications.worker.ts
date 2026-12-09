@@ -44,11 +44,14 @@ export class NotificationsWorker implements OnModuleInit, OnModuleDestroy, Sched
       });
       await this.connection.connect();
       this.queue = new Queue(NOTIFICATIONS_QUEUE, { connection: this.connection });
-      await this.queue.upsertJobScheduler('challenge-expiring', { every: 5 * 60_000 });
+      // Short challenges (30 min) get a 10-minute warning, so this runs every 2 minutes.
+      await this.queue.upsertJobScheduler('challenge-expiring', { every: 2 * 60_000 });
+      await this.queue.upsertJobScheduler('match-unplayed-warning', { every: 10 * 60_000 });
       this.worker = new Worker(
         NOTIFICATIONS_QUEUE,
         async (job) => {
           if (job.name === 'challenge-expiring') return this.notifications.notifyExpiring();
+          if (job.name === 'match-unplayed-warning') return this.notifications.notifyUnplayed();
           const data = job.data as DeliverJob;
           return this.notifications.deliver(
             data.notificationId,
@@ -59,7 +62,8 @@ export class NotificationsWorker implements OnModuleInit, OnModuleDestroy, Sched
         { connection: this.connection, concurrency: 10 },
       );
       this.worker.on('failed', (job, err) => {
-        if (!job || job.name === 'challenge-expiring') return;
+        if (!job || job.name === 'challenge-expiring' || job.name === 'match-unplayed-warning')
+          return;
         if (job.attemptsMade >= ATTEMPTS) {
           const data = job.data as DeliverJob;
           this.logger.error(
