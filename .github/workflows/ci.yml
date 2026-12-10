@@ -359,7 +359,9 @@ jobs:
 
   e2e:
     name: E2E / two-browser
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest became 26.04 (2026-12), where Playwright --with-deps
+    # cannot find its font packages. Move back once Playwright supports 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     needs: [build]
     services:
@@ -453,7 +455,9 @@ jobs:
   # run this job with `--update-snapshots=missing` once, review the uploaded PNGs, commit.
   visual:
     name: Visual / storybook
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest became 26.04 (2026-12), where Playwright --with-deps
+    # cannot find its font packages. Move back once Playwright supports 26.04.
+    runs-on: ubuntu-24.04
     needs: build
     steps:
       - name: Checkout
