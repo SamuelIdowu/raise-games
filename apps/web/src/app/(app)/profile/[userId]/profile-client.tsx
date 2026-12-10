@@ -10,6 +10,7 @@ import {
   Card,
   CountUp,
   Icon,
+  PresenceBadge,
   RankTierBadge,
   RatingBadge,
   ReputationBadge,
@@ -25,6 +26,7 @@ import { AppPage, SectionHeading } from '@/components/app/AppPage';
 import { NextMatchRail } from '@/components/app/widgets';
 import { CreateChallengeSheet } from '@/components/challenge/create-challenge-sheet';
 import { useMatches } from '@/lib/app-data';
+import { usePresence } from '@/lib/use-presence';
 import { refresh } from '@/lib/use-api';
 import { formatRelative } from '@/lib/datetime';
 import { outcomeTag } from '@/lib/match-status';
@@ -88,6 +90,7 @@ export function ProfileClient() {
   const [games, setGames] = useState<Game[]>([]);
   const [challengeOpen, setChallengeOpen] = useState(false);
   const finished = useMatches('finished');
+  const presence = usePresence(userId);
 
   useEffect(() => {
     gamesApi
@@ -145,6 +148,7 @@ export function ProfileClient() {
             <h1 className="font-display text-[clamp(1.5rem,3.2vw,2.5rem)] font-black uppercase leading-none text-fg [overflow-wrap:anywhere]">
               {p?.displayName ?? p?.gameName ?? 'Player'}
             </h1>
+            <PresenceBadge presence={presence} className="mt-2" />
             {p?.city || p?.campus ? (
               <p className="label-caps mt-2 text-fg-subtle">
                 {[p?.campus, p?.city].filter(Boolean).join(' · ')}

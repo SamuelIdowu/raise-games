@@ -67,6 +67,13 @@ export class DepositsService {
       .select({ idType: schema.kycIdentities.idType, enc: schema.kycIdentities.idNumberEnc })
       .from(schema.kycIdentities)
       .where(eq(schema.kycIdentities.userId, userId));
+    // A live provider cannot reserve an account without one, so ask for it before trying.
+    if (!existing && !identity && !provider.testMode) {
+      throw new ForbiddenException({
+        code: 'kyc_id_required',
+        message: 'Add your BVN or NIN in identity verification to get your deposit account.',
+      });
+    }
     const idNumber = identity ? open(secretBoxKey(env), identity.enc) : null;
     const reference = `raise-${userId}-${currency}`;
     const request = {

@@ -317,6 +317,9 @@ function Balance({
   );
 }
 
+/** Monnify's sandbox bank: sends practice transfers to sandbox reserved accounts. */
+const MONNIFY_TEST_BANK_URL = 'https://websim.sdk.monnify.com';
+
 function AddMoney({ enabled }: { enabled: boolean }) {
   const [account, setAccount] = useState<DepositAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -351,6 +354,21 @@ function AddMoney({ enabled }: { enabled: boolean }) {
               <span className="font-semibold text-fg">Test mode.</span> This is a practice account.
               Real transfers from any bank will not arrive here and will be returned by your bank.
               Do not send real money.
+              {account.provider === 'monnify' ? (
+                <>
+                  {' '}
+                  To try a deposit, send a practice transfer to the account below from{' '}
+                  <a
+                    href={MONNIFY_TEST_BANK_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-semibold text-accent underline"
+                  >
+                    Monnify&apos;s test bank
+                  </a>
+                  . It reaches your wallet in a minute or two.
+                </>
+              ) : null}
             </Banner>
           ) : null}
           <p className="text-body-sm text-fg">

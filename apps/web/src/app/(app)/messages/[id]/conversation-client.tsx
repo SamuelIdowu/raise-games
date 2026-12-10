@@ -4,10 +4,11 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { notFound, useParams } from 'next/navigation';
 import { authApi, dmApi } from '@raise/api-client';
-import { Banner, Button, Icon, SkeletonCard, useToast } from '@/components/ui';
+import { Banner, Button, Icon, PresenceBadge, SkeletonCard, useToast } from '@/components/ui';
 import { MatchChat } from '@/components/match/match-chat';
 import { BlockSheet } from '@/features/dm/dm-kit';
 import { useDmConversation } from '@/features/dm/use-dm-conversation';
+import { usePresence } from '@/lib/use-presence';
 
 export function ConversationClient() {
   const { id } = useParams<{ id: string }>();
@@ -16,6 +17,7 @@ export function ConversationClient() {
   const [blocking, setBlocking] = useState(false);
   const [muting, setMuting] = useState(false);
   const dm = useDmConversation(id, meId);
+  const presence = usePresence(dm.conversation?.other.userId);
 
   useEffect(() => {
     authApi
@@ -66,11 +68,14 @@ export function ConversationClient() {
         >
           <Icon name="chevron-left" size={20} aria-hidden />
         </Link>
-        <h1 className="min-w-0 flex-1 truncate font-display text-h2 font-black uppercase text-fg">
-          <Link href={`/profile/${c.other.userId}`} className="hover:underline">
-            {c.other.name}
-          </Link>
-        </h1>
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate font-display text-h2 font-black uppercase text-fg">
+            <Link href={`/profile/${c.other.userId}`} className="hover:underline">
+              {c.other.name}
+            </Link>
+          </h1>
+          <PresenceBadge presence={presence} />
+        </div>
         <Button
           size="sm"
           variant="ghost"

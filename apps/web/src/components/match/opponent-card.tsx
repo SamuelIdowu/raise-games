@@ -4,12 +4,14 @@ import type { MatchPlayer } from '@raise/api-client';
 import {
   Avatar,
   Icon,
+  PresenceBadge,
   RankTierBadge,
   RatingBadge,
   ReputationBadge,
   useToast,
 } from '@/components/ui';
 import type { TierLevel } from '@/components/ui';
+import { usePresence } from '@/lib/use-presence';
 
 const TIER_INDEX: Record<string, TierLevel> = {
   rookie: 1,
@@ -19,7 +21,7 @@ const TIER_INDEX: Record<string, TierLevel> = {
   champion: 5,
 };
 
-/** Opponent card (UX Flow 4): avatar, username, rating, reputation, game ID + copy. */
+/** Opponent card (UX Flow 4): avatar, username, online status, rating, reputation, game ID. */
 export function OpponentCard({
   player,
   heading = 'Opponent',
@@ -28,6 +30,7 @@ export function OpponentCard({
   heading?: string;
 }) {
   const { toast } = useToast();
+  const presence = usePresence(player.userId);
 
   const copy = async () => {
     try {
@@ -48,7 +51,12 @@ export function OpponentCard({
       <div className="flex items-start gap-3">
         <Avatar username={player.username} size={32} />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-display text-body font-semibold text-fg">{player.username}</p>
+          <div className="flex min-w-0 items-center gap-2">
+            <p className="truncate font-display text-body font-semibold text-fg">
+              {player.username}
+            </p>
+            <PresenceBadge presence={presence} />
+          </div>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <RatingBadge value={player.rating} provisional={player.provisional} />
             <RankTierBadge

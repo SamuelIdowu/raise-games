@@ -10,7 +10,7 @@ process.env.OUTBOX_RELAY_DISABLED = 'true';
 process.env.CHAT_JOBS_DISABLED = 'true';
 process.env.LEDGER_JOBS_DISABLED = 'true';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Test, TestingModule } from '@nestjs/testing';
 import { v7 as uuidv7 } from 'uuid';
 import { and, eq, inArray, or, sql } from 'drizzle-orm';
@@ -22,6 +22,7 @@ import { db, schema } from './db/client';
 import { LedgerService } from './ledger/ledger.service';
 import { DepositsService } from './wallet/deposits.service';
 import { FlagsService } from './wallet/flags.service';
+import { ProviderRegistry } from './wallet/provider.registry';
 import { mockProviderControls } from './wallet/mock-provider.adapter';
 import { MoneyAdminService } from './wallet/money-admin.service';
 import { WalletService } from './wallet/wallet.service';
@@ -213,6 +214,28 @@ describe('Sprint 19 - deposits, withdrawals and money settings', () => {
   }, 60_000);
 
   describe('deposits', () => {
+    it('a live provider needs the BVN or NIN on file before it reserves an account', async () => {
+      const registry = moduleRef.get(ProviderRegistry);
+      const real = await registry.resolve(null);
+      // The same provider, but answering as live rather than test mode.
+      const live = Object.create(real, { testMode: { value: false } }) as typeof real;
+      const spy = vi.spyOn(registry, 'resolve').mockResolvedValue(live);
+      try {
+        const u = await user('dep_noid');
+        await expect(deposits.channel(u, CUR)).rejects.toMatchObject({
+          status: 403,
+          response: { code: 'kyc_id_required' },
+        });
+        const rows = await db
+          .select({ id: schema.depositChannels.id })
+          .from(schema.depositChannels)
+          .where(eq(schema.depositChannels.userId, u));
+        expect(rows).toHaveLength(0);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('a verified player gets one deposit account; deposits to it credit the player', async () => {
       const unverified = await user('dep_u', { tier: 'tier1_phone_verified' });
       await expect(deposits.channel(unverified, CUR)).rejects.toMatchObject({

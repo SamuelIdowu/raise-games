@@ -630,7 +630,7 @@ function Preferences() {
 
   return (
     <div className="space-y-6">
-      <section aria-labelledby={`${ids}-push`} className="space-y-2">
+      <section aria-labelledby={`${ids}-push`} className="space-y-4">
         <h2 id={`${ids}-push`} className="eyebrow">
           This device
         </h2>
