@@ -1068,6 +1068,11 @@ export const gameProfiles = pgTable(
     provisional: boolean('provisional').notNull().default(true),
     /** Rated result applications (Sprint 10). Drives K and the provisional flag. */
     ratedMatches: integer('rated_matches').notNull().default(0),
+    /**
+     * Per-game switch for "new open challenges" alerts. Only matters while the player has
+     * the board_challenge_new preference on; lets them keep alerts for some games only.
+     */
+    boardAlerts: boolean('board_alerts').notNull().default(true),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

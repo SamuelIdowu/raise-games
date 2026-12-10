@@ -385,4 +385,53 @@ describe('Challenge lifecycle (expiry, overlap, unplayed matches, notices)', () 
     expect(await types(quiet)).not.toContain('board_challenge_new');
     expect(await types(poster)).not.toContain('board_challenge_new');
   });
+
+  it('pushes board alerts at most once per game per 30 minutes, even after one is read', async () => {
+    const poster = await player('bga');
+    const fan = await player('bgf');
+    await db
+      .insert(schema.notificationPreferences)
+      .values({ userId: fan, type: 'board_challenge_new', push: true, email: false });
+    const pushTries = async (notificationId: string) =>
+      db
+        .select()
+        .from(schema.deliveryAttempts)
+        .where(
+          and(
+            eq(schema.deliveryAttempts.notificationId, notificationId),
+            eq(schema.deliveryAttempts.channel, 'push'),
+          ),
+        );
+
+    const { id: first } = await post(poster, 2, 3);
+    await notify(first, 'challenge.created');
+    const [alert] = (await inbox(fan)).filter((n) => n.type === 'board_challenge_new');
+    expect(await pushTries(alert!.id)).not.toHaveLength(0);
+
+    // The player opens it; a new challenge minutes later lands in the inbox, unpushed.
+    await notifications.markRead({ sub: fan } as never, 'all');
+    const { id: second } = await post(poster, 4, 5);
+    await notify(second, 'challenge.created');
+    const alerts = (await inbox(fan)).filter((n) => n.type === 'board_challenge_new');
+    expect(alerts).toHaveLength(2);
+    const fresh = alerts.find((n) => n.id !== alert!.id)!;
+    expect(fresh.readAt).toBeNull();
+    expect(await pushTries(fresh.id)).toHaveLength(0);
+  });
+
+  it('skips board alerts for a game the player switched off', async () => {
+    const poster = await player('bxa');
+    const fan = await player('bxf');
+    await db
+      .insert(schema.notificationPreferences)
+      .values({ userId: fan, type: 'board_challenge_new', push: true, email: false });
+    await notifications.updateSettings({ sub: fan } as never, {
+      boardGames: [{ gameId, on: false }],
+    });
+    const settings = await notifications.getSettings({ sub: fan } as never);
+    expect(settings.boardGames.find((g) => g.gameId === gameId)?.on).toBe(false);
+    const { id } = await post(poster, 2, 3);
+    await notify(id, 'challenge.created');
+    expect(await types(fan)).not.toContain('board_challenge_new');
+  });
 });

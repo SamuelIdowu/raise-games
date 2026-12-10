@@ -580,6 +580,9 @@ function Preferences() {
 
   if (!s) return <SkeletonCard />;
 
+  const board = s.types.find((t) => t.type === 'board_challenge_new');
+  const boardAlertsOn = Boolean(board && (board.push || board.email));
+
   const toggle = (type: NotificationType, channel: 'push' | 'email') =>
     setS({
       ...s,
@@ -599,6 +602,7 @@ function Preferences() {
           timeZone: userTimeZone(),
         },
         email: email.trim() || null,
+        boardGames: s.boardGames.map(({ gameId, on }) => ({ gameId, on })),
       });
       const sentLink =
         Boolean(updated.email) && !updated.emailVerified && updated.email !== s.email;
@@ -755,6 +759,40 @@ function Preferences() {
         </table>
         <p className="mt-2 text-caption text-fg-muted">In-app notifications are always on.</p>
       </section>
+
+      {boardAlertsOn && s.boardGames.length > 1 ? (
+        <section aria-labelledby={`${ids}-board`} className="space-y-2">
+          <h2 id={`${ids}-board`} className="eyebrow">
+            New challenge alerts by game
+          </h2>
+          <p className="text-body-sm text-fg-muted">
+            Choose which games alert you about new open challenges. At most one alert per game every
+            30 minutes.
+          </p>
+          <ul className="divide-y divide-line rounded-card border border-line">
+            {s.boardGames.map((g) => (
+              <li key={g.gameId}>
+                <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3 px-4 py-2 text-body-sm text-fg">
+                  {g.name}
+                  <input
+                    type="checkbox"
+                    className="size-5 accent-[var(--accent)]"
+                    checked={g.on}
+                    onChange={() =>
+                      setS({
+                        ...s,
+                        boardGames: s.boardGames.map((x) =>
+                          x.gameId === g.gameId ? { ...x, on: !x.on } : x,
+                        ),
+                      })
+                    }
+                  />
+                </label>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       <section aria-labelledby={`${ids}-quiet`} className="space-y-2">
         <h2 id={`${ids}-quiet`} className="eyebrow">
