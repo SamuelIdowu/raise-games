@@ -109,7 +109,8 @@ export default function MatchesPage() {
             {incoming.map((c) => (
               <li key={c.id} className="flex flex-wrap items-center gap-3 p-4">
                 <Avatar username={c.poster.username} size={32} />
-                <div className="min-w-0 flex-1">
+                {/* Phones: details take the row beside the avatar, buttons go underneath. */}
+                <div className="min-w-0 flex-1 basis-[calc(100%-44px)] sm:basis-0">
                   <p className="truncate text-body-sm font-semibold text-fg">{c.poster.username}</p>
                   <p className="truncate text-caption text-fg-subtle">
                     {c.game.name} · {c.format.name}
@@ -119,10 +120,11 @@ export default function MatchesPage() {
                     {formatRelative(c.expiresAt, now)}
                   </p>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex w-full gap-2 sm:w-auto">
                   <Button
                     size="sm"
                     variant="ghost"
+                    className="flex-1 sm:flex-none"
                     disabled={actions.pendingId === c.id}
                     onClick={() => void actions.decline(c)}
                   >
@@ -130,6 +132,7 @@ export default function MatchesPage() {
                   </Button>
                   <Button
                     size="sm"
+                    className="flex-1 sm:flex-none"
                     loading={actions.pendingId === c.id}
                     onClick={() => void actions.accept(c)}
                   >
@@ -242,7 +245,7 @@ function MatchRow({ match, now }: { match: MatchDetail; now: number }) {
     <li>
       <Link
         href={`/matches/${match.id}`}
-        className={`surface-card grid grid-cols-[minmax(0,1fr)] gap-4 rounded-card p-4 transition-[transform,border-color] hover:-translate-y-0.5 hover:border-line-strong md:grid-cols-[minmax(0,1fr)_auto] md:items-center md:p-5 ${act ? 'border-accent' : ''}`}
+        className={`surface-card grid grid-cols-[minmax(0,1fr)] gap-4 rounded-card p-4 transition-[transform,border-color] hover:-translate-y-0.5 hover:border-line-strong md:grid-cols-[minmax(0,1fr)_auto] md:items-center lg:grid-cols-[minmax(0,1fr)_15rem] md:p-5 ${act ? 'border-accent' : ''}`}
       >
         <div className="flex min-w-0 items-center gap-4">
           <Avatar username={match.opponent.username} size={64} />
@@ -261,9 +264,11 @@ function MatchRow({ match, now }: { match: MatchDetail; now: number }) {
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3 md:justify-end">
-          {tag ? <StatusChip label={tag.label} variant={tag.variant} icon={tag.icon} /> : null}
-          <StatusChip label={chip.label} variant={chip.variant} icon={chip.icon} />
+        <div className="flex flex-wrap items-center gap-3 md:justify-end lg:flex-col lg:items-end lg:gap-2">
+          <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+            {tag ? <StatusChip label={tag.label} variant={tag.variant} icon={tag.icon} /> : null}
+            <StatusChip label={chip.label} variant={chip.variant} icon={chip.icon} />
+          </div>
           {finished && match.ratingDelta !== null ? (
             <span
               className={`font-display text-[18px] font-black tabular ${match.ratingDelta >= 0 ? 'text-success' : 'text-danger'}`}

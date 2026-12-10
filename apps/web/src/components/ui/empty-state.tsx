@@ -106,14 +106,16 @@ export function EmptyState({
         )}
       >
         <IconTile name={name} tone={tone} size="sm" />
-        <div className="min-w-0 flex-1 space-y-1">
+        {/* Grows from 12rem, so on a narrow card the action drops below the text
+            instead of squeezing it to a word per line. */}
+        <div className="min-w-0 flex-[1_1_12rem] space-y-1">
           <p className="font-display text-[13px] font-black uppercase tracking-[-0.01em] text-fg">
             {title}
           </p>
           <p className="text-body-sm text-fg-muted">{description}</p>
         </div>
         {action || secondaryAction ? (
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {secondaryAction}
             {action}
           </div>

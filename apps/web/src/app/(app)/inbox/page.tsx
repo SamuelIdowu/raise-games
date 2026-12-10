@@ -198,16 +198,17 @@ function Notifications() {
 
   return (
     <div className="space-y-4">
-      {items.some((n) => !n.read) ? (
-        <div className="flex justify-end">
-          <Button variant="ghost" size="sm" onClick={markAll}>
-            Mark all as read
-          </Button>
-        </div>
-      ) : null}
-      {groups.map((g) => (
+      {groups.map((g, i) => (
         <section key={g.label} aria-label={g.label}>
-          <h2 className="eyebrow mb-3">{g.label}</h2>
+          {/* "Mark all as read" shares the first day heading row instead of a band of its own. */}
+          <div className="mb-3 flex min-h-8 items-center justify-between gap-3">
+            <h2 className="eyebrow">{g.label}</h2>
+            {i === 0 && items.some((n) => !n.read) ? (
+              <Button variant="ghost" size="sm" className="-my-2 -mr-3" onClick={markAll}>
+                Mark all as read
+              </Button>
+            ) : null}
+          </div>
           <ul className="divide-y divide-line surface-card rounded-card">
             {g.items.map((n) => (
               <li key={n.id}>

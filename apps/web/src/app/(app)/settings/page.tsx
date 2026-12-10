@@ -133,7 +133,7 @@ export default function SettingsPage() {
         <h2 id="appearance-heading" className="eyebrow">
           Appearance
         </h2>
-        <div className="flex items-center justify-between gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
           <p className="text-body-sm text-fg">Theme: dark, light, or follow your phone</p>
           <ThemeToggle />
         </div>
@@ -158,7 +158,7 @@ export default function SettingsPage() {
             aria-label="Show when I'm active"
             disabled={showActivity === null || savingActivity}
             onClick={() => void toggleActivity()}
-            className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors disabled:opacity-50 ${
+            className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors before:absolute before:-inset-x-1 before:-inset-y-2.5 before:content-[""] disabled:opacity-50 ${
               showActivity ? 'border-accent bg-accent' : 'border-line bg-raised'
             }`}
           >
@@ -211,7 +211,7 @@ export default function SettingsPage() {
         <h2 id="sessions-heading" className="eyebrow">
           Sign out
         </h2>
-        <div className="flex flex-wrap gap-2">
+        <div className="grid gap-2 sm:flex sm:flex-wrap">
           <Button
             variant="secondary"
             loading={busy === 'one'}
@@ -239,7 +239,7 @@ export default function SettingsPage() {
         <p className="text-body-sm text-fg">
           Download a copy of everything RAISE holds about you, or delete your account.
         </p>
-        <div className="flex flex-wrap gap-2">
+        <div className="grid gap-2 sm:flex sm:flex-wrap">
           <Button variant="secondary" loading={exporting} onClick={() => void downloadData()}>
             Download my data
           </Button>

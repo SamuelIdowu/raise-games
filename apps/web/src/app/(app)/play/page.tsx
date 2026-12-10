@@ -371,43 +371,46 @@ export default function PlayPage() {
           </div>
         ) : null}
 
-        {/* Segmented control: same height as the fields beside it. */}
-        <div
-          role="tablist"
-          aria-label="Play views"
-          className="inline-flex h-10 rounded-control border border-line bg-surface p-1 lg:h-9"
-        >
-          {(['board', 'players', 'mine'] as const).map((v) => (
+        {/* Views and the online filter share one row; full width on phones. */}
+        <div className="flex w-full gap-2 sm:w-auto">
+          {/* Segmented control: same height as the fields beside it. */}
+          <div
+            role="tablist"
+            aria-label="Play views"
+            className="flex h-11 flex-1 rounded-control border border-line bg-surface p-1 sm:flex-none lg:h-9"
+          >
+            {(['board', 'players', 'mine'] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                role="tab"
+                aria-selected={view === v}
+                onClick={() => setView(v)}
+                className={`flex-1 rounded-[calc(var(--radius-control)-2px)] px-3 font-display sm:px-4 text-[11px] font-bold uppercase tracking-[0.04em] transition-colors ${
+                  view === v ? 'bg-accent text-on-accent' : 'text-fg-subtle hover:text-fg'
+                }`}
+              >
+                {v === 'board' ? 'Board' : v === 'players' ? 'Players' : 'Mine'}
+              </button>
+            ))}
+          </div>
+
+          {view === 'board' ? (
             <button
-              key={v}
               type="button"
-              role="tab"
-              aria-selected={view === v}
-              onClick={() => setView(v)}
-              className={`rounded-[calc(var(--radius-control)-2px)] px-4 font-display text-[11px] font-bold uppercase tracking-[0.04em] transition-colors ${
-                view === v ? 'bg-accent text-on-accent' : 'text-fg-subtle hover:text-fg'
+              aria-pressed={onlineOnly}
+              onClick={() => setOnlineOnly((v) => !v)}
+              className={`inline-flex h-11 shrink-0 items-center gap-2 rounded-control border px-3 text-body-sm transition-colors lg:h-9 ${
+                onlineOnly
+                  ? 'border-accent bg-accent-subtle text-fg'
+                  : 'border-line bg-surface text-fg-muted hover:text-fg'
               }`}
             >
-              {v === 'board' ? 'Board' : v === 'players' ? 'Players' : 'Mine'}
+              <span aria-hidden className="size-2 rounded-full bg-success" />
+              Online<span className="hidden sm:inline"> now</span>
             </button>
-          ))}
+          ) : null}
         </div>
-
-        {view === 'board' ? (
-          <button
-            type="button"
-            aria-pressed={onlineOnly}
-            onClick={() => setOnlineOnly((v) => !v)}
-            className={`inline-flex h-10 items-center gap-2 rounded-control border px-3 text-body-sm transition-colors lg:h-9 ${
-              onlineOnly
-                ? 'border-accent bg-accent-subtle text-fg'
-                : 'border-line bg-surface text-fg-muted hover:text-fg'
-            }`}
-          >
-            <span aria-hidden className="size-2 rounded-full bg-success" />
-            Online now
-          </button>
-        ) : null}
       </div>
 
       {view === 'board' ? (
