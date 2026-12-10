@@ -868,6 +868,78 @@ export class WalletService {
     });
   }
 
+  /**
+   * Staging: credit a tester as if they had transferred into their deposit account. The
+   * provider signs the same callback it would send and it goes through receiveWebhook, so
+   * the real deposit path runs (matching, limits, ledger, notification). Test mode only:
+   * a live provider refuses. Money never reaches the provider's sandbox wallet, so on
+   * staging reconciliation reports the difference.
+   */
+  async simulateDeposit(
+    me: AuthedUser,
+    input: { userId: string; amountMinor: number; currency: string; note?: string },
+  ): Promise<{ status: string; provider: string; reference: string }> {
+    if (me.role !== 'admin') throw new ForbiddenException('Admins only');
+    const [player] = await db
+      .select({ state: schema.users.jurisdictionState })
+      .from(schema.users)
+      .where(eq(schema.users.id, input.userId));
+    if (!player) throw new NotFoundException('Player not found');
+    const provider = await this.providers.resolve(player.state);
+    if (!provider.testMode) {
+      throw new ConflictException({
+        code: 'not_test_mode',
+        message: 'Deposits can only be simulated while the wallet runs in test mode.',
+      });
+    }
+    const [channel] = await db
+      .select({ reference: schema.depositChannels.reference })
+      .from(schema.depositChannels)
+      .where(
+        and(
+          eq(schema.depositChannels.userId, input.userId),
+          eq(schema.depositChannels.provider, provider.name),
+          eq(schema.depositChannels.currency, input.currency),
+        ),
+      );
+    if (!channel) {
+      throw new ConflictException({
+        code: 'no_deposit_account',
+        message: 'This player has no deposit account yet. They open Wallet, then Add money, first.',
+      });
+    }
+    const reference = uuidv7();
+    const callback = provider.testDepositCallback?.({
+      channelReference: channel.reference,
+      currency: input.currency,
+      amountMinor: input.amountMinor,
+      reference,
+    });
+    if (!callback) {
+      throw new ConflictException({
+        code: 'simulation_unavailable',
+        message: 'This provider has no webhook secret set, so it cannot sign a test deposit.',
+      });
+    }
+    const result = await this.receiveWebhook(provider.name, callback.rawBody, callback.headers);
+    await db.insert(schema.auditLog).values({
+      id: uuidv7(),
+      actorId: me.sub,
+      action: 'wallet.deposit_simulated',
+      objectType: 'user',
+      objectId: input.userId,
+      after: {
+        provider: provider.name,
+        amountMinor: input.amountMinor,
+        currency: input.currency,
+        reference,
+        status: result.status,
+        note: input.note ?? null,
+      },
+    });
+    return { status: result.status, provider: provider.name, reference };
+  }
+
   /** Sprint 23: callbacks for money nobody could be matched to, oldest first. */
   async unmatchedDeposits(me: AuthedUser) {
     if (me.role !== 'admin') throw new ForbiddenException('Admins only');

@@ -77,6 +77,13 @@ const withdrawalLimitBody = z.object({
     .min(0)
     .max(24 * 30),
 });
+/** Staging test deposits: up to ₦1,000,000 at a time. */
+const simulateDepositBody = z.object({
+  userId: z.uuid(),
+  currency: currency.default('NGN'),
+  amountMinor: z.number().int().min(100).max(100_000_000),
+  note: z.string().trim().max(500).optional(),
+});
 const walletTransferBody = z.object({
   provider: z.string().regex(/^[a-z0-9_-]{1,40}$/),
   currency,
@@ -281,6 +288,18 @@ export class AdminWalletController {
     @Body(new ZodValidationPipe(assignBody)) b: z.infer<typeof assignBody>,
   ) {
     return this.wallet.assignUnmatchedDeposit(me, p.id, b.userId, b.note);
+  }
+
+  /** Staging: credit a tester through the real deposit callback path (test mode only). */
+  @Post('simulated-deposits')
+  @HttpCode(200)
+  @StepUp()
+  async simulateDeposit(
+    @CurrentUser() me: AuthedUser,
+    @Body(new ZodValidationPipe(simulateDepositBody)) b: z.infer<typeof simulateDepositBody>,
+  ) {
+    await enforceRateLimit(`rl:admin:simulate-deposit:${me.sub}`, 30, 3_600_000);
+    return this.wallet.simulateDeposit(me, b);
   }
 
   // ---------------------------------------------------------------- per-player ledger

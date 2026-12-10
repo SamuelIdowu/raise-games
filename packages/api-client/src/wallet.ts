@@ -279,6 +279,22 @@ export const adminWalletApi = {
       note,
     }),
 
+  /**
+   * Staging: credit a player as if they had paid into their deposit account. The server
+   * refuses unless the wallet runs in test mode (mock or provider sandbox).
+   */
+  simulateDeposit: (body: {
+    userId: string;
+    amountMinor: number;
+    currency?: string;
+    note?: string;
+  }) =>
+    send<{ status: string; provider: string; reference: string }>(
+      'POST',
+      '/admin/wallet/simulated-deposits',
+      body,
+    ),
+
   userWallet: (id: string, q: { currency?: string; cursor?: string; limit?: number } = {}) =>
     apiFetch<{ summary: WalletSummary; history: Page<WalletHistoryItem> }>(
       `/admin/wallet/users/${id}${qs(q)}`,

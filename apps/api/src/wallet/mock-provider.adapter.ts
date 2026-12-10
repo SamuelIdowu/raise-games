@@ -14,7 +14,7 @@ import type {
   VerifiedCallback,
   WalletProviderPort,
 } from './wallet-provider.port';
-import { SIGNATURE_HEADER, verifySignature } from './webhook-signature';
+import { SIGNATURE_HEADER, signPayload, verifySignature } from './webhook-signature';
 import { NG_BANKS } from './banks';
 import { LedgerBackedAdapter } from './ledger-backed.adapter';
 
@@ -139,6 +139,30 @@ export class MockProviderAdapter extends LedgerBackedAdapter implements WalletPr
 
   reparseCallback(payload: unknown): ProviderCallback {
     return toCallback(mockEvent.parse(payload));
+  }
+
+  /** The mock's own deposit callback, signed with the mock webhook secret when one is set. */
+  testDepositCallback(input: {
+    channelReference: string;
+    currency: string;
+    amountMinor: number;
+    reference: string;
+  }): { rawBody: string; headers: CallbackHeaders } | null {
+    const secret = process.env.MOCK_PROVIDER_WEBHOOK_SECRET;
+    if (!secret) return null;
+    const rawBody = JSON.stringify({
+      id: `sim-${input.reference}`,
+      type: 'deposit.succeeded',
+      data: {
+        channelReference: input.channelReference,
+        currency: input.currency,
+        amountMinor: input.amountMinor,
+      },
+    });
+    return {
+      rawBody,
+      headers: { [SIGNATURE_HEADER]: signPayload(secret, rawBody, Math.floor(Date.now() / 1000)) },
+    };
   }
 
   // ---------------------------------------------------------------- Sprint 22
