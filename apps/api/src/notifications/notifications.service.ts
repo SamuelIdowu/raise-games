@@ -93,6 +93,9 @@ function strings(v: unknown): string[] {
  */
 export const STALE_EVENT_MS = 60 * 60 * 1000;
 
+/** Board alerts: at most one push or email per game in this long (tester feedback 1d). */
+export const BOARD_PUSH_GAP_MS = 30 * 60 * 1000;
+
 export interface NotificationDto {
   id: string;
   type: NotificationType;
@@ -583,6 +586,8 @@ export class NotificationsService implements OnModuleInit {
    * Open-board challenge → players of that game who switched on "new challenges" alerts.
    * Batched per game (groupKey): while one is unread, later ones update it in place and
    * are not pushed again, so a busy board sends at most one push until it is opened.
+   * Once opened, the next alert for that game still waits out BOARD_PUSH_GAP_MS
+   * (see create): it lands in the inbox but is not pushed or emailed.
    */
   private async boardDrafts(challengeId: string, sourceKey: string): Promise<Draft[]> {
     const ctx = await this.challengeContext(challengeId);
@@ -595,6 +600,7 @@ export class NotificationsService implements OnModuleInit {
         and(
           eq(schema.gameProfiles.userId, schema.notificationPreferences.userId),
           eq(schema.gameProfiles.gameId, ctx.gameId),
+          eq(schema.gameProfiles.boardAlerts, true),
         ),
       )
       .where(
@@ -768,8 +774,30 @@ export class NotificationsService implements OnModuleInit {
     await db
       .insert(schema.deliveryAttempts)
       .values({ id: uuidv7(), notificationId: row.id, channel: 'in_app', status: 'sent' });
+    if (await this.boardPushTooSoon(draft, row.id, now)) return dto;
     await this.fanOut(row.id, draft.userId, draft.type, now);
     return dto;
+  }
+
+  /**
+   * Board alerts push at most once per game per BOARD_PUSH_GAP_MS. A player who opens an
+   * alert and sees another challenge posted a minute later gets it in the inbox only.
+   */
+  private async boardPushTooSoon(draft: Draft, rowId: string, now: Date): Promise<boolean> {
+    if (draft.type !== 'board_challenge_new' || !draft.groupKey) return false;
+    const [recent] = await db
+      .select({ id: schema.notifications.id })
+      .from(schema.notifications)
+      .where(
+        and(
+          eq(schema.notifications.userId, draft.userId),
+          eq(schema.notifications.groupKey, draft.groupKey),
+          gt(schema.notifications.createdAt, new Date(now.getTime() - BOARD_PUSH_GAP_MS)),
+          sql`${schema.notifications.id} <> ${rowId}`,
+        ),
+      )
+      .limit(1);
+    return Boolean(recent);
   }
 
   private async emitInApp(userId: string, dto: NotificationDto) {
@@ -1081,6 +1109,16 @@ export class NotificationsService implements OnModuleInit {
       email: u?.email ?? null,
       emailVerified: Boolean(u?.email && u.verifiedAt),
       push: { available: this.push.enabled, publicKey: this.push.publicKey },
+      boardGames: await db
+        .select({
+          gameId: schema.gameProfiles.gameId,
+          name: schema.games.name,
+          on: schema.gameProfiles.boardAlerts,
+        })
+        .from(schema.gameProfiles)
+        .innerJoin(schema.games, eq(schema.games.id, schema.gameProfiles.gameId))
+        .where(eq(schema.gameProfiles.userId, viewer.sub))
+        .orderBy(schema.games.name),
     };
   }
 
@@ -1090,6 +1128,7 @@ export class NotificationsService implements OnModuleInit {
       types?: Array<{ type: NotificationType; push: boolean; email: boolean }>;
       quietHours?: { startMinute: number | null; endMinute: number | null; timeZone: string };
       email?: string | null;
+      boardGames?: Array<{ gameId: string; on: boolean }>;
     },
   ) {
     let confirmTo: { email: string; token: string } | null = null;
@@ -1103,6 +1142,18 @@ export class NotificationsService implements OnModuleInit {
             target: [schema.notificationPreferences.userId, schema.notificationPreferences.type],
             set: { push: t.push, email: t.email, updatedAt: new Date() },
           });
+      }
+      for (const g of input.boardGames ?? []) {
+        // Only the player's own game profiles: an unknown game id changes nothing.
+        await tx
+          .update(schema.gameProfiles)
+          .set({ boardAlerts: g.on, updatedAt: new Date() })
+          .where(
+            and(
+              eq(schema.gameProfiles.userId, viewer.sub),
+              eq(schema.gameProfiles.gameId, g.gameId),
+            ),
+          );
       }
       if (input.quietHours) {
         const q = input.quietHours;

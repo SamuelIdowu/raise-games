@@ -1,0 +1,1 @@
+ALTER TABLE "game_profiles" ADD COLUMN "board_alerts" boolean DEFAULT true NOT NULL;

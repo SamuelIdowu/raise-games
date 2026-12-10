@@ -54,6 +54,10 @@ const settingsBody = z.object({
     }, 'Unknown time zone')
     .optional(),
   email: z.email().max(254).nullable().optional(),
+  boardGames: z
+    .array(z.object({ gameId: z.uuid(), on: z.boolean() }))
+    .max(50)
+    .optional(),
 });
 const pushBody = z.object({
   endpoint: z.url().max(2000),

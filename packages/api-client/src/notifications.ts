@@ -61,6 +61,8 @@ export interface NotificationSettings {
   /** Audit #3: email notifications go only to a confirmed address. */
   emailVerified: boolean;
   push: { available: boolean; publicKey: string | null };
+  /** Games the player has a profile for, and whether "new open challenges" alerts cover each. */
+  boardGames: Array<{ gameId: string; name: string; on: boolean }>;
 }
 
 export interface InboxConversation {
@@ -90,6 +92,7 @@ export const notificationsApi = {
     types?: Array<{ type: NotificationType; push: boolean; email: boolean }>;
     quietHours?: NotificationSettings['quietHours'];
     email?: string | null;
+    boardGames?: Array<{ gameId: string; on: boolean }>;
   }) =>
     apiFetch<NotificationSettings>('/notifications/settings', {
       method: 'PUT',
