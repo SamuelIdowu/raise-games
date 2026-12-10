@@ -72,6 +72,20 @@ export interface WalletProviderPort {
    */
   reparseCallback(payload: unknown): ProviderCallback;
 
+  /**
+   * Test mode only: the signed callback this provider would send for a transfer into a
+   * player's deposit account, so staging can credit a tester through the real webhook path
+   * when the provider's own simulator is out of reach. Null when not in test mode or when
+   * no webhook secret is configured; a live provider never fabricates one.
+   */
+  testDepositCallback?(input: {
+    channelReference: string;
+    currency: string;
+    amountMinor: number;
+    /** Unique per simulated transfer; becomes the provider's transaction reference. */
+    reference: string;
+  }): { rawBody: string; headers: CallbackHeaders } | null;
+
   /** Create (idempotently, by `reference`) the account a player pays into. */
   createDepositChannel(input: {
     reference: string;

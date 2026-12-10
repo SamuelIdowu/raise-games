@@ -5,8 +5,10 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { adminWalletApi, type WalletHistoryItem } from '@raise/api-client';
 import {
+  Button,
   EmptyState,
   Icon,
+  Input,
   SkeletonCard,
   Table,
   TableBody,
@@ -14,9 +16,17 @@ import {
   TableHead,
   TableHeaderCell,
   TableRow,
+  useToast,
 } from '@/components/ui';
-import { AdminHeader, LoadState, Pager, fmt, useAdminData } from '@/features/admin/admin-kit';
-import { formatMinor } from '@/lib/money';
+import {
+  AdminHeader,
+  LoadState,
+  Pager,
+  fmt,
+  useAdminData,
+  useStepUp,
+} from '@/features/admin/admin-kit';
+import { formatMinor, parseMajorToMinor } from '@/lib/money';
 
 const KIND_LABEL: Record<string, string> = {
   deposit: 'Deposit',
@@ -98,6 +108,7 @@ function UserWallet() {
           </div>
         ))}
       </dl>
+      <SimulateDeposit userId={id} currency={s.currency} onDone={reload} />
       {s.pendingPayouts.length > 0 ? (
         <p className="text-body-sm text-fg-muted">
           Next winnings release: {formatMinor(s.pendingPayouts[0]!.amountMinor, s.currency)} at{' '}
@@ -159,5 +170,84 @@ function UserWallet() {
       )}
       <Pager hasMore={Boolean(cursor)} onMore={() => void more()} busy={busy} />
     </div>
+  );
+}
+
+/**
+ * Staging only (the server refuses on a live provider): credit this player as if they had
+ * paid into their deposit account, through the real deposit callback path. Stands in for
+ * Monnify's sandbox bank simulator, which Cloudflare blocks.
+ */
+function SimulateDeposit({
+  userId,
+  currency,
+  onDone,
+}: {
+  userId: string;
+  currency: string;
+  onDone: () => void;
+}) {
+  const { toast } = useToast();
+  const withStepUp = useStepUp();
+  const [amount, setAmount] = useState('');
+  const [busy, setBusy] = useState(false);
+  const minor = parseMajorToMinor(amount);
+  const ready = minor !== null && minor >= 100 && minor <= 100_000_000;
+
+  const run = async () => {
+    if (!ready || minor === null) return;
+    setBusy(true);
+    try {
+      const r = await withStepUp(() =>
+        adminWalletApi.simulateDeposit({ userId, amountMinor: minor, currency }),
+      );
+      toast({
+        title: r.status === 'applied' ? 'Test deposit credited' : `Test deposit: ${r.status}`,
+        description: `${formatMinor(minor, currency)} via ${r.provider} (test mode).`,
+        variant: r.status === 'applied' ? 'status' : 'error',
+      });
+      setAmount('');
+      onDone();
+    } catch (e) {
+      toast({
+        title: 'Could not simulate the deposit',
+        description: e instanceof Error ? e.message : undefined,
+        variant: 'error',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section
+      aria-labelledby="simulate-deposit"
+      className="flex flex-col gap-3 surface-card rounded-card p-4"
+    >
+      <div>
+        <h2 id="simulate-deposit" className="eyebrow">
+          Simulate a deposit (test mode only)
+        </h2>
+        <p className="mt-1 text-body-sm text-fg-muted">
+          Credits this player as if they had sent a transfer to their deposit account, using the
+          same callback the provider sends. Refused when the wallet is live. The player must have
+          opened Add money once.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="w-48">
+          <Input
+            label="Amount (₦)"
+            inputMode="decimal"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            helper="₦1 to ₦1,000,000"
+          />
+        </div>
+        <Button loading={busy} disabled={!ready} onClick={() => void run()}>
+          Credit {ready && minor !== null ? formatMinor(minor, currency) : ''}
+        </Button>
+      </div>
+    </section>
   );
 }

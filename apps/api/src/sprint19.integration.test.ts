@@ -214,6 +214,54 @@ describe('Sprint 19 - deposits, withdrawals and money settings', () => {
   }, 60_000);
 
   describe('deposits', () => {
+    it('an admin simulates a deposit in test mode through the real callback path', async () => {
+      const u = await user('dep_sim');
+      const input = { userId: u, amountMinor: 2_500, currency: CUR };
+      // Players cannot, and a player with no deposit account yet is refused with a reason.
+      await expect(
+        wallet.simulateDeposit({ sub: u, sid: uuidv7(), role: 'player' } as AuthedUser, input),
+      ).rejects.toMatchObject({ status: 403 });
+      await expect(wallet.simulateDeposit(admin1, input)).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'no_deposit_account' },
+      });
+
+      await deposits.channel(u, CUR);
+      const first = await wallet.simulateDeposit(admin1, input);
+      const second = await wallet.simulateDeposit(admin1, input);
+      expect(first).toMatchObject({ status: 'applied', provider: 'mock' });
+      expect(second.status).toBe('applied');
+      expect(await bal(u, 'user_available')).toBe(5_000);
+
+      const [audit] = await db
+        .select({ actorId: schema.auditLog.actorId })
+        .from(schema.auditLog)
+        .where(
+          and(
+            eq(schema.auditLog.action, 'wallet.deposit_simulated'),
+            eq(schema.auditLog.objectId, u),
+          ),
+        );
+      expect(audit?.actorId).toBe(admin1.sub);
+    });
+
+    it('a live provider refuses to simulate a deposit', async () => {
+      const registry = moduleRef.get(ProviderRegistry);
+      const real = await registry.resolve(null);
+      const live = Object.create(real, { testMode: { value: false } }) as typeof real;
+      const u = await user('dep_sim_live');
+      await deposits.channel(u, CUR);
+      const spy = vi.spyOn(registry, 'resolve').mockResolvedValue(live);
+      try {
+        await expect(
+          wallet.simulateDeposit(admin1, { userId: u, amountMinor: 1_000, currency: CUR }),
+        ).rejects.toMatchObject({ status: 409, response: { code: 'not_test_mode' } });
+        expect(await bal(u, 'user_available')).toBe(0);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
     it('a live provider needs the BVN or NIN on file before it reserves an account', async () => {
       const registry = moduleRef.get(ProviderRegistry);
       const real = await registry.resolve(null);

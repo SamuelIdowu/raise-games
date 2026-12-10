@@ -143,6 +143,48 @@ describe('MonnifyAdapter', () => {
     expect(live.testMode).toBe(false);
   });
 
+  it('signs a sandbox test deposit that its own webhook check reads as a deposit', () => {
+    const { a } = adapter({});
+    const cb = a.testDepositCallback({
+      channelReference: 'raise-u1-NGN',
+      currency: 'NGN',
+      amountMinor: 150_050,
+      reference: 'ref-1',
+    });
+    expect(cb).not.toBeNull();
+    const verified = a.verifyCallback(cb!.rawBody, cb!.headers);
+    expect(verified.event).toEqual({
+      kind: 'deposit',
+      currency: 'NGN',
+      amountMinor: 150_050,
+      channelReference: 'raise-u1-NGN',
+    });
+    // Each simulated transfer is its own event, so two are two deposits, not a replay.
+    const again = a.testDepositCallback({
+      channelReference: 'raise-u1-NGN',
+      currency: 'NGN',
+      amountMinor: 150_050,
+      reference: 'ref-2',
+    });
+    expect(a.verifyCallback(again!.rawBody, again!.headers).eventId).not.toBe(verified.eventId);
+  });
+
+  it('never fabricates a deposit against the live API', () => {
+    const live = new MonnifyAdapter(
+      {} as LedgerService,
+      { ...config, baseUrl: 'https://api.monnify.com' },
+      fakeMonnify(login).impl,
+    );
+    expect(
+      live.testDepositCallback({
+        channelReference: 'raise-u1-NGN',
+        currency: 'NGN',
+        amountMinor: 100,
+        reference: 'ref-3',
+      }),
+    ).toBeNull();
+  });
+
   it('sends naira amounts from the merchant wallet; a refusal fails, a 5xx stays unknown', async () => {
     const sent: unknown[] = [];
     const { a } = adapter({

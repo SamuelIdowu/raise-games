@@ -21,6 +21,7 @@ import {
   MONNIFY_SIGNATURE_HEADER,
   mapTransferStatus,
   minorToNaira,
+  monnifySignature,
   nairaToMinor,
   parseMonnifyEvent,
   verifyMonnifySignature,
@@ -109,6 +110,40 @@ export class MonnifyAdapter extends LedgerBackedAdapter implements WalletProvide
 
   reparseCallback(payload: unknown): ProviderCallback {
     return parseMonnifyEvent(payload, JSON.stringify(payload), this.config.walletAccount).event;
+  }
+
+  /**
+   * Sandbox only: the SUCCESSFUL_TRANSACTION webhook Monnify sends for a transfer into a
+   * reserved account, signed with our client secret (Monnify's bank simulator stand-in).
+   */
+  testDepositCallback(input: {
+    channelReference: string;
+    currency: string;
+    amountMinor: number;
+    reference: string;
+  }): { rawBody: string; headers: CallbackHeaders } | null {
+    if (!this.testMode || !this.config.secretKey) return null;
+    const naira = minorToNaira(input.amountMinor);
+    const rawBody = JSON.stringify({
+      eventType: 'SUCCESSFUL_TRANSACTION',
+      eventData: {
+        transactionReference: `SIM|${input.reference}`,
+        paymentReference: `SIM|${input.reference}`,
+        amountPaid: naira,
+        totalPayable: naira,
+        settlementAmount: naira,
+        paidOn: new Date().toISOString(),
+        paymentStatus: 'PAID',
+        paymentDescription: 'Simulated deposit (staging)',
+        currency: input.currency,
+        paymentMethod: 'ACCOUNT_TRANSFER',
+        product: { type: 'RESERVED_ACCOUNT', reference: input.channelReference },
+      },
+    });
+    return {
+      rawBody,
+      headers: { [MONNIFY_SIGNATURE_HEADER]: monnifySignature(this.config.secretKey, rawBody) },
+    };
   }
 
   // ---------------------------------------------------------------- money in
