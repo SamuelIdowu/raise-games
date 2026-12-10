@@ -55,7 +55,8 @@ export function SectionHeading({
       {href ? (
         <Link
           href={href}
-          className="font-display text-[10px] font-bold uppercase tracking-[0.08em] text-accent hover:underline"
+          // 44px tap height without taking more room than the text (negative margin).
+          className="-my-3 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-end font-display text-[10px] font-bold uppercase tracking-[0.08em] text-accent hover:underline"
         >
           {linkLabel}
         </Link>

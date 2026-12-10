@@ -61,7 +61,7 @@ export function ChallengeCard({
     <article
       aria-label={`${game.name} challenge from ${poster.username}`}
       className={cn(
-        'rounded-card border bg-surface p-4 transition-colors duration-[var(--motion-default)] ease-standard',
+        'flex h-full flex-col rounded-card border bg-surface p-4 transition-colors duration-[var(--motion-default)] ease-standard',
         expired || closed
           ? 'border-line opacity-60'
           : isDirect
@@ -138,7 +138,8 @@ export function ChallengeCard({
         <div data-slot="rating-gap" hidden />
       )}
 
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-caption">
+      {/* Play time, then expiry: always two lines, so cards in a grid line up. */}
+      <div className="mb-4 flex flex-col gap-1 text-caption">
         <span className="flex items-center gap-1 text-fg-muted">
           <Icon name="clock" size={14} aria-hidden />
           <span className="sr-only">Play:</span>
@@ -158,7 +159,7 @@ export function ChallengeCard({
         </span>
       </div>
 
-      <div className="flex gap-2">
+      <div className="mt-auto flex items-center gap-2">
         <Button variant="ghost" onClick={onDetails} className="flex-1">
           Details
         </Button>

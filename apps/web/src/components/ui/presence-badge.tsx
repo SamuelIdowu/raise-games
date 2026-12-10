@@ -31,7 +31,10 @@ export function PresenceBadge({
   const label = presenceLabel(presence, now);
   return (
     <span
-      className={cn('inline-flex items-center gap-1 text-caption text-fg-muted', className)}
+      className={cn(
+        'inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-caption text-fg-muted',
+        className,
+      )}
       title={label}
     >
       <span

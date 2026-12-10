@@ -82,8 +82,9 @@ export function NextMatchCard({ match, compact = false }: { match: MatchView; co
     <article
       className={
         compact
-          ? 'space-y-4'
-          : 'surface-card space-y-5 rounded-card border-accent p-5 shadow-hard-sm [--hard-ink:var(--accent-ink)] md:p-6'
+          ? 'flex flex-col gap-4'
+          : // Full height with the action pinned to the bottom, so cards side by side line up.
+            'surface-card flex h-full flex-col gap-5 rounded-card border-accent p-5 shadow-hard-sm [--hard-ink:var(--accent-ink)] md:p-6'
       }
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -117,14 +118,16 @@ export function NextMatchCard({ match, compact = false }: { match: MatchView; co
         </div>
       ) : null}
 
-      <ButtonLink
-        href={`/matches/${match.id}`}
-        variant={mustAct ? 'primary' : 'secondary'}
-        fullWidth
-        arrow
-      >
-        {nextActionLabel(match)}
-      </ButtonLink>
+      <div className="mt-auto">
+        <ButtonLink
+          href={`/matches/${match.id}`}
+          variant={mustAct ? 'primary' : 'secondary'}
+          fullWidth
+          arrow
+        >
+          {nextActionLabel(match)}
+        </ButtonLink>
+      </div>
     </article>
   );
 }
