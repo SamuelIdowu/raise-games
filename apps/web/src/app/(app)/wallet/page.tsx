@@ -317,9 +317,6 @@ function Balance({
   );
 }
 
-/** Monnify's sandbox bank: sends practice transfers to sandbox reserved accounts. */
-const MONNIFY_TEST_BANK_URL = 'https://websim.sdk.monnify.com';
-
 function AddMoney({ enabled }: { enabled: boolean }) {
   const [account, setAccount] = useState<DepositAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
