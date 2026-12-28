@@ -7,6 +7,7 @@ import { cn } from '@/lib/cn';
 import { signOut } from '@/lib/session';
 import { useMyProfiles } from '@/lib/app-data';
 import { useStaking } from '@/lib/staking';
+import { useRooms } from '@/features/community/use-room';
 import { NAV_ITEMS, isActive, useNavBadges } from './BottomNav';
 import { useGame } from './GameProvider';
 import { useSidebarCollapsed } from './sidebar-state';
@@ -95,6 +96,7 @@ export function SidebarNav({
   const pathname = usePathname() ?? '';
   const badges = useNavBadges();
   const walletOpen = useStaking().info !== null;
+  const rooms = useRooms().data;
   return (
     <nav aria-label="Primary" className="flex flex-col gap-0.5">
       {NAV_ITEMS.map((item) => (
@@ -110,10 +112,12 @@ export function SidebarNav({
       ))}
       <div className="my-2.5 h-px bg-line" />
       {/* Sprint 21: the wallet appears once it is open in the player's state. */}
-      {(walletOpen
-        ? [{ href: '/wallet', label: 'Wallet', icon: 'wallet' as IconName }, ...SECONDARY]
-        : SECONDARY
-      ).map((item) => (
+      {[
+        ...(walletOpen ? [{ href: '/wallet', label: 'Wallet', icon: 'wallet' as IconName }] : []),
+        // Shown only while the community rooms flag is on.
+        ...(rooms ? [{ href: '/community', label: 'Community', icon: 'user' as IconName }] : []),
+        ...SECONDARY,
+      ].map((item) => (
         <NavLink
           key={item.href}
           {...item}

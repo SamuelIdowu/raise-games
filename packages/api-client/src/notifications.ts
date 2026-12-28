@@ -33,6 +33,7 @@ export type NotificationType =
   | 'tournament_prize_won'
   | 'tournament_cancelled'
   | 'tournament_reviewed'
+  | 'tournament_review_needed'
   | 'organizer_reviewed';
 
 export interface NotificationItem {

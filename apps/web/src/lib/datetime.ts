@@ -20,6 +20,11 @@ export function formatDateTime(iso: string, tz = DEFAULT_TZ): string {
   return `${day.replace(',', '')}, ${time} ${TZ_ABBR[tz] ?? tz}`;
 }
 
+/** A date as a `datetime-local` input value, in the browser's time zone. */
+export function toLocalInput(d: Date): string {
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
 /** "in 23h 10m", "in 4m", "2h ago". */
 export function formatRelative(iso: string, now = Date.now()): string {
   const diff = new Date(iso).getTime() - now;

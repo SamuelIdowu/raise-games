@@ -24,6 +24,7 @@ import type { OutboxEvent } from './realtime/outbox-relay';
 import { TournamentMoneyService } from './tournaments/tournament-money.service';
 import { TournamentsService } from './tournaments/tournaments.service';
 import type { CreateTournamentRequest } from './tournaments/tournaments.schemas';
+import { NotificationsService } from './notifications/notifications.service';
 import { FlagsService } from './wallet/flags.service';
 import { WalletService } from './wallet/wallet.service';
 import { signPayload } from './wallet/webhook-signature';
@@ -455,6 +456,89 @@ describe('Stage 3 - tournaments', () => {
     await expect(tournaments.get(id, other)).rejects.toMatchObject({ status: 404 });
     await tournaments.review(admin, id, true, 'Looks good');
     expect((await load(id)).status).toBe('registration_open');
+    const open = await tournaments.list(other.sub, { view: 'upcoming', limit: 50 });
+    expect(open.items.map((t) => t.id)).toContain(id);
+  });
+
+  it('opens a free player-hosted event at once, but not for a suspended host', async () => {
+    const host = authed(await user('t_freehost', 1000));
+    const joiner = await user('t_freejoin', 1000);
+    const { id } = await tournaments.create(host, draft({ entryFeeMinor: 0 }));
+    tournamentIds.push(id);
+    expect((await tournaments.submit(host, id)).status).toBe('registration_open');
+    const open = await tournaments.list(joiner, { view: 'upcoming', limit: 50 });
+    expect(open.items.map((t) => t.id)).toContain(id);
+    await tournaments.register(joiner, id);
+
+    const second = await tournaments.create(host, draft({ entryFeeMinor: 0 }));
+    tournamentIds.push(second.id);
+    const sanctionId = uuidv7();
+    await db.insert(schema.sanctions).values({
+      id: sanctionId,
+      userId: host.sub,
+      type: 'suspension',
+      step: 2,
+      reason: 'test',
+      startsAt: new Date(Date.now() - 1000),
+      endsAt: new Date(Date.now() + 3600_000),
+    });
+    try {
+      await expect(tournaments.submit(host, second.id)).rejects.toMatchObject({ status: 403 });
+      expect((await load(second.id)).status).toBe('draft');
+    } finally {
+      await db.delete(schema.sanctions).where(eq(schema.sanctions.id, sanctionId));
+    }
+  });
+
+  it('tells staff about a paid event waiting for review', async () => {
+    const admin = authed(await user('t_admin_alert', 1000, 'admin'), 'admin');
+    const host = authed(await user('t_paidhost', 1000));
+    const id = await publish(host);
+    const [event] = await db
+      .select()
+      .from(schema.outboxEvents)
+      .where(
+        and(
+          eq(schema.outboxEvents.subjectId, id),
+          eq(schema.outboxEvents.type, 'tournament.submitted'),
+        ),
+      );
+    await moduleRef.get(NotificationsService).fromEvent(event!);
+    const sent = (userId: string) =>
+      db
+        .select()
+        .from(schema.notifications)
+        .where(
+          and(
+            eq(schema.notifications.userId, userId),
+            eq(schema.notifications.type, 'tournament_review_needed'),
+          ),
+        );
+    expect(await sent(admin.sub)).toHaveLength(1);
+    expect(await sent(host.sub)).toHaveLength(0);
+  });
+
+  it('refuses dates that passed, on submit and on approval, until the host moves them', async () => {
+    const admin = authed(await user('t_admin_dates', 1000, 'admin'), 'admin');
+    const host = authed(await user('t_datehost', 1000));
+    const past = { registrationClosesAt: new Date(Date.now() - 60_000).toISOString() };
+    const closed = { response: { problems: ['registration_already_closed'] } };
+    const { id } = await tournaments.create(host, draft(past));
+    tournamentIds.push(id);
+    await expect(tournaments.submit(host, id)).rejects.toMatchObject(closed);
+    await tournaments.update(host, id, {
+      registrationClosesAt: new Date(Date.now() + 3600_000).toISOString(),
+    });
+    expect((await tournaments.submit(host, id)).status).toBe('pending_review');
+
+    // Registration passes while it waits: staff cannot open it, only send it back.
+    await db
+      .update(schema.tournaments)
+      .set({ registrationClosesAt: new Date(past.registrationClosesAt) })
+      .where(eq(schema.tournaments.id, id));
+    await expect(tournaments.review(admin, id, true)).rejects.toMatchObject(closed);
+    await tournaments.review(admin, id, false, 'Move the dates');
+    expect((await load(id)).status).toBe('draft');
   });
 
   it('refunds every entry fee when an event is cancelled', async () => {

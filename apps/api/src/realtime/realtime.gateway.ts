@@ -25,7 +25,15 @@ import { ChatService } from '../chat/chat.service';
 import { sendMessageSchema } from '../chat/chat.schemas';
 import { MatchesService } from '../matches/matches.service';
 import { RealtimePublisher } from './realtime.publisher';
-import { BOARD_ROOM, ClientEvents, matchRoom, userRoom, type Ack } from './realtime.events';
+import {
+  BOARD_ROOM,
+  ClientEvents,
+  communityRoom,
+  matchRoom,
+  userRoom,
+  type Ack,
+} from './realtime.events';
+import { RoomsService } from '../community/rooms.service';
 import {
   PRESENCE_REFRESH_MS,
   markOffline,
@@ -40,10 +48,13 @@ interface SocketData {
 type AppSocket = Socket & { data: SocketData };
 
 const subscribeSchema = z.object({ matchId: z.uuid() });
+const roomSchema = z.object({ conversationId: z.uuid() });
 const chatSendSchema = sendMessageSchema.extend({ matchId: z.uuid() });
 
 /** Max match rooms one socket may hold (a player has few live matches at once). */
 const MAX_MATCH_ROOMS = 20;
+/** One screen shows one community room; a few allows for quick switching. */
+const MAX_COMMUNITY_ROOMS = 5;
 
 function fail(error: unknown): { ok: false; error: string; status: number } {
   if (error instanceof HttpException) {
@@ -87,6 +98,7 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayDisconnect, OnMo
     private readonly publisher: RealtimePublisher,
     private readonly matches: MatchesService,
     private readonly chat: ChatService,
+    private readonly rooms: RoomsService,
   ) {}
 
   afterInit(server: Server): void {
@@ -240,6 +252,41 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayDisconnect, OnMo
       const { matchId } = subscribeSchema.parse(body);
       await socket.leave(matchRoom(matchId));
       return { ok: true, data: { matchId } };
+    } catch (error) {
+      return fail(error);
+    }
+  }
+
+  @SubscribeMessage(ClientEvents.RoomSubscribe)
+  async roomSubscribe(
+    @ConnectedSocket() socket: AppSocket,
+    @MessageBody() body: unknown,
+  ): Promise<Ack<{ conversationId: string }>> {
+    try {
+      const { conversationId } = roomSchema.parse(body);
+      await enforceRateLimit(`rl:ws:subscribe:${socket.data.user.sub}`, 60, 60_000);
+      await this.rooms.assertCanWatch(socket.data.user, conversationId);
+      const room = communityRoom(conversationId);
+      const joined = [...socket.rooms].filter((r) => r.startsWith(communityRoom(''))).length;
+      if (!socket.rooms.has(room) && joined >= MAX_COMMUNITY_ROOMS) {
+        return { ok: false, error: 'Too many room subscriptions', status: 429 };
+      }
+      await socket.join(room);
+      return { ok: true, data: { conversationId } };
+    } catch (error) {
+      return fail(error);
+    }
+  }
+
+  @SubscribeMessage(ClientEvents.RoomUnsubscribe)
+  async roomUnsubscribe(
+    @ConnectedSocket() socket: AppSocket,
+    @MessageBody() body: unknown,
+  ): Promise<Ack<{ conversationId: string }>> {
+    try {
+      const { conversationId } = roomSchema.parse(body);
+      await socket.leave(communityRoom(conversationId));
+      return { ok: true, data: { conversationId } };
     } catch (error) {
       return fail(error);
     }

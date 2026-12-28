@@ -189,7 +189,12 @@ export const tournamentsApi = {
 
 export const organizersApi = {
   me: () =>
-    apiFetch<{ application: OrganizerApplication | null; canHost: boolean }>('/organizers/me'),
+    apiFetch<{
+      application: OrganizerApplication | null;
+      canHost: boolean;
+      /** Staff: their events open at once. For players only free events do. */
+      skipsReview: boolean;
+    }>('/organizers/me'),
   apply: (pitch: string) =>
     post<{ id: string; status: OrganizerApplication['status'] }>('/organizers/apply', { pitch }),
 };

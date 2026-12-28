@@ -20,8 +20,9 @@ import { cn } from '@/lib/cn';
 const key = (r: ReportItem) => `${r.kind}:${r.id}`;
 
 function typeLabel(r: ReportItem): string {
-  if (r.kind === 'flag') return r.scope === 'dm' ? 'DM keyword flag' : 'Chat keyword flag';
-  if (r.kind === 'message') return r.scope === 'dm' ? 'Direct message' : 'Chat message';
+  const where = r.scope === 'dm' ? 'Direct' : r.scope === 'room' ? 'Room' : 'Match chat';
+  if (r.kind === 'flag') return `${where} message keyword flag`;
+  if (r.kind === 'message') return `${where} message`;
   return r.subject_type;
 }
 
@@ -188,6 +189,14 @@ export default function ReportsPage() {
                   <span className="block truncate" title={r.body_snapshot ?? r.note ?? ''}>
                     {r.body_snapshot ? `“${r.body_snapshot}”` : (r.note ?? '—')}
                   </span>
+                  {r.scope === 'room' && r.conversation_id ? (
+                    <Link
+                      className="text-caption text-accent hover:underline"
+                      href={`/community/${r.conversation_id}`}
+                    >
+                      Open room
+                    </Link>
+                  ) : null}
                   {r.context?.length ? (
                     <details className="mt-1 text-caption">
                       <summary className="cursor-pointer text-accent">
@@ -203,7 +212,11 @@ export default function ReportsPage() {
                             )}
                           >
                             <span className="font-semibold">
-                              {m.senderId === r.subject_user_id ? 'Reported player' : 'Reporter'}
+                              {m.senderId === r.subject_user_id
+                                ? 'Reported player'
+                                : r.scope === 'room'
+                                  ? 'Another player' // a room has many, not just the reporter
+                                  : 'Reporter'}
                               {m.reported ? ' (reported)' : ''}:
                             </span>{' '}
                             {m.body}

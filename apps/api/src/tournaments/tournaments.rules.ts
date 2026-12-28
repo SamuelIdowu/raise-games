@@ -57,6 +57,7 @@ export type DraftProblem =
   | 'prize_places_exceed_min_players'
   | 'registration_window'
   | 'start_before_registration_closes'
+  | 'registration_already_closed'
   | 'round_hours'
   | 'check_in_minutes'
   | 'swiss_rounds'
@@ -75,14 +76,19 @@ export const DRAFT_PROBLEM_TEXT: Record<DraftProblem, string> = {
     'The prize table pays more places than the minimum number of players.',
   registration_window: 'Registration must close after it opens.',
   start_before_registration_closes: 'The start must be after registration closes.',
+  registration_already_closed:
+    'Registration would already be closed. Move the registration and start dates later.',
   round_hours: 'The round length must be between 1 hour and 14 days.',
   check_in_minutes: 'Check-in must open 5 to 1440 minutes before the start.',
   swiss_rounds: 'Swiss rounds must be fewer than the maximum number of players.',
   best_of: 'Best of 3 or 5 is only for elimination formats.',
 };
 
-/** Every problem with a draft; an empty list means it can be submitted. */
-export function draftProblems(d: TournamentDraft): DraftProblem[] {
+/**
+ * Every problem with a draft; an empty list means it can be submitted. With `now`, dates that
+ * have already passed count too: an event can wait in review past its own registration.
+ */
+export function draftProblems(d: TournamentDraft, now?: Date): DraftProblem[] {
   const p: DraftProblem[] = [];
   if (
     !Number.isInteger(d.minPlayers) ||
@@ -118,6 +124,7 @@ export function draftProblems(d: TournamentDraft): DraftProblem[] {
   const { registrationOpensAt: opens, registrationClosesAt: closes, startsAt } = d;
   if (!(opens < closes)) p.push('registration_window');
   if (startsAt < closes) p.push('start_before_registration_closes');
+  if (now && closes <= now) p.push('registration_already_closed');
 
   // Both modes need a round length: in round_deadline it is how long each match stays
   // open; in fixed_start it is the gap between match start slots.
@@ -170,7 +177,7 @@ export function matchTiming(
 // ---------------------------------------------------------------------------------------
 
 export type TournamentAction =
-  | 'submit' // organizer: draft → pending_review (player host) or registration_open (staff)
+  | 'submit' // organizer: draft → pending_review, or registration_open when no review is needed
   | 'approve' // staff: pending_review → registration_open
   | 'reject' // staff: pending_review → draft
   | 'open_check_in' // job/organizer: registration_open → check_in (fixed_start)
@@ -192,17 +199,25 @@ const TRANSITIONS: Record<TournamentAction, { from: TournamentStatus[]; to: Tour
 };
 
 /**
+ * Owner decision 2026-12-26: only player-hosted events that charge an entry fee wait for
+ * staff. Free events and staff-hosted ones open as soon as they are submitted.
+ */
+export function needsReview(t: { entryFeeMinor: number }, hostIsStaff: boolean): boolean {
+  return !hostIsStaff && t.entryFeeMinor > 0;
+}
+
+/**
  * The status an action leads to, or null when it is not allowed from `from`.
- * Staff-hosted events skip review: `submit` goes straight to registration_open.
+ * Events that need no review (`needsReview`) go straight to registration_open on submit.
  */
 export function nextStatus(
   from: TournamentStatus,
   action: TournamentAction,
-  opts: { hostIsStaff?: boolean } = {},
+  opts: { skipReview?: boolean } = {},
 ): TournamentStatus | null {
   const t = TRANSITIONS[action];
   if (!t.from.includes(from)) return null;
-  if (action === 'submit' && opts.hostIsStaff) return 'registration_open';
+  if (action === 'submit' && opts.skipReview) return 'registration_open';
   return t.to;
 }
 

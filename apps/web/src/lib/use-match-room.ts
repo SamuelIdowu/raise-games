@@ -32,14 +32,17 @@ function newClientId(): string {
 }
 
 /** Server messages by id; local pending/failed sends by clientMsgId until confirmed. */
-function mergeMessages(current: ChatEntry[], incoming: ChatMessage[]): ChatEntry[] {
-  const byId = new Map<string, ChatEntry>();
-  const pending: ChatEntry[] = [];
+function mergeMessages<T extends ChatEntry>(
+  current: T[],
+  incoming: Array<Omit<T, 'delivery' | 'error'>>,
+): T[] {
+  const byId = new Map<string, T>();
+  const pending: T[] = [];
   for (const entry of current) {
     if (entry.delivery === 'sent') byId.set(entry.id, entry);
     else pending.push(entry);
   }
-  for (const msg of incoming) byId.set(msg.id, { ...msg, delivery: 'sent' });
+  for (const msg of incoming) byId.set(msg.id, { ...msg, delivery: 'sent' } as T);
   const confirmed = new Set([...byId.values()].map((m) => m.clientMsgId).filter(Boolean));
   const stillPending = pending.filter((p) => !confirmed.has(p.clientMsgId));
   const sent = [...byId.values()].sort((a, b) =>

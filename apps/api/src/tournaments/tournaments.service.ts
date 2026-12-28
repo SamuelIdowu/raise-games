@@ -36,6 +36,7 @@ import {
   draftProblems,
   isFinished,
   matchTiming,
+  needsReview,
   nextStatus,
   potAndFee,
   winsNeeded,
@@ -194,7 +195,7 @@ export class TournamentsService {
   /**
    * Anyone may host while the `player_hosted_tournaments` flag is on (owner decision
    * 2026-12-01; no organizer application needed). Staff always can. Player-hosted events
-   * still go to staff review before registration opens.
+   * with an entry fee go to staff review before registration opens (decision 2026-12-26).
    */
   async canHost(user: AuthedUser): Promise<boolean> {
     if (TournamentsService.isStaff(user)) return true;
@@ -224,8 +225,8 @@ export class TournamentsService {
     }
   }
 
-  private move(t: TournamentRow, action: TournamentAction, hostIsStaff = false): TournamentStatus {
-    const to = nextStatus(t.status, action, { hostIsStaff });
+  private move(t: TournamentRow, action: TournamentAction, skipReview = false): TournamentStatus {
+    const to = nextStatus(t.status, action, { skipReview });
     if (!to) throw new ConflictException(TOURNAMENT_MESSAGES.badTransition);
     return to;
   }
@@ -330,15 +331,17 @@ export class TournamentsService {
       .where(and(eq(schema.tournaments.id, id), eq(schema.tournaments.status, 'draft')));
   }
 
-  /** Organizer submits a draft: staff events open at once, player-hosted ones go to review. */
+  /** Organizer submits a draft: paid player-hosted events go to review, the rest open at once. */
   async submit(user: AuthedUser, id: string): Promise<{ status: TournamentStatus }> {
     await this.assertEnabled(user.sub);
+    // Free events open without a staff check, so a suspended player is stopped here.
+    if (!TournamentsService.isStaff(user)) await assertCanPlay(user.sub);
     return db.transaction(async (tx) => {
       const t = await this.load(id, tx, true);
       this.assertOrganizer(user, t);
       this.assertValid(t);
       const hostIsStaff = await this.userIsStaff(tx, t.organizerId);
-      const to = this.move(t, 'submit', hostIsStaff);
+      const to = this.move(t, 'submit', !needsReview(t, hostIsStaff));
       const now = new Date();
       await tx
         .update(schema.tournaments)
@@ -352,6 +355,12 @@ export class TournamentsService {
         .where(eq(schema.tournaments.id, id));
       await this.audit(tx, user.sub, 'tournament.submitted', id, { status: to });
       if (to === 'registration_open') await this.emitPublished(tx, t);
+      else
+        await this.emit(tx, 'tournament.submitted', id, {
+          tournamentId: id,
+          title: t.title,
+          organizerId: t.organizerId,
+        });
       return { status: to };
     });
   }
@@ -390,7 +399,7 @@ export class TournamentsService {
 
   private assertValid(t: TournamentRow): void {
     const cfg = (t.formatConfig ?? {}) as FormatConfigInput;
-    const problems = draftProblems({
+    const draft = {
       format: t.format,
       scheduleMode: t.scheduleMode,
       minPlayers: t.minPlayers,
@@ -404,7 +413,8 @@ export class TournamentsService {
       checkInMinutes: t.checkInMinutes ?? undefined,
       swissRounds: cfg.swissRounds,
       bestOf: cfg.bestOf,
-    });
+    };
+    const problems = draftProblems(draft, new Date());
     if (problems.length > 0) {
       throw new BadRequestException({
         code: 'invalid_tournament',

@@ -57,10 +57,14 @@ export default function TournamentsPage() {
   const { currentGame } = useGame();
   const [view, setView] = useState<TournamentView>('upcoming');
   const [allGames, setAllGames] = useState(false);
-  const list = useTournaments(view, allGames ? undefined : currentGame);
+  // Your own events show whatever game is selected: hiding one looks like it was lost.
+  const own = view === 'mine' || view === 'hosting';
+  const list = useTournaments(view, own || allGames ? undefined : currentGame);
   const organizer = useOrganizerStatus();
   // Any player can host while player hosting is switched on; no application needed.
   const canHost = organizer.data?.canHost ?? false;
+  const hosting = useTournaments('hosting');
+  const inReview = hosting.data?.items.filter((t) => t.status === 'pending_review') ?? [];
 
   const hostAction = canHost ? (
     <ButtonLink href="/tournaments/new">Host a tournament</ButtonLink>
@@ -101,16 +105,34 @@ export default function TournamentsPage() {
           idPrefix="tournaments"
           aria-label="Tournament lists"
         />
-        <label className="flex items-center gap-2 text-body-sm text-fg-subtle">
-          <input
-            type="checkbox"
-            checked={allGames}
-            onChange={(e) => setAllGames(e.target.checked)}
-            className="h-4 w-4 accent-[var(--color-accent)]"
-          />
-          All games
-        </label>
+        {own ? null : (
+          <label className="flex items-center gap-2 text-body-sm text-fg-subtle">
+            <input
+              type="checkbox"
+              checked={allGames}
+              onChange={(e) => setAllGames(e.target.checked)}
+              className="h-4 w-4 accent-[var(--color-accent)]"
+            />
+            All games
+          </label>
+        )}
       </div>
+
+      {view === 'upcoming' && inReview.length > 0 ? (
+        <Banner
+          variant="system"
+          action={
+            <Button variant="ghost" onClick={() => setView('hosting')}>
+              See your events
+            </Button>
+          }
+        >
+          {inReview.length === 1
+            ? `“${inReview[0]!.title}” is waiting for staff review.`
+            : `${inReview.length} of your events are waiting for staff review.`}{' '}
+          It will show here for everyone once approved.
+        </Banner>
+      ) : null}
 
       <div {...tabPanelProps('tournaments', view)} className="space-y-4">
         {list.error && !list.data ? (

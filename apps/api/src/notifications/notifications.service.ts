@@ -32,6 +32,7 @@ import { cursorSchemas, decodeCursor, encodeCursor } from '../shared/cursor';
 import {
   CATALOG,
   NOTIFICATION_TYPES,
+  STAFF_NOTIFICATION_TYPES,
   quietUntil,
   render,
   type NotificationType,
@@ -77,6 +78,7 @@ export const NOTIFICATION_EVENT_TYPES = new Set([
   'tournament.completed',
   'tournament.prize_won',
   'tournament.cancelled',
+  'tournament.submitted',
   'tournament.approved',
   'tournament.rejected',
   'organizer.reviewed',
@@ -510,6 +512,21 @@ export class NotificationsService implements OnModuleInit {
             refunded: p.refunded === true ? 1 : 0,
           },
         }));
+      case 'tournament.submitted': {
+        const staff = await db
+          .select({ id: schema.users.id })
+          .from(schema.users)
+          .where(
+            and(inArray(schema.users.role, ['moderator', 'admin']), isNull(schema.users.deletedAt)),
+          );
+        const from = await this.nameOf(str('organizerId'));
+        return staff.map((u) => ({
+          userId: u.id,
+          type: 'tournament_review_needed' as const,
+          sourceKey: key,
+          params: { title: str('title'), tournamentId: str('tournamentId'), from },
+        }));
+      }
       case 'tournament.approved':
       case 'tournament.rejected': {
         const userId = str('organizerId');
@@ -1095,7 +1112,9 @@ export class NotificationsService implements OnModuleInit {
       .where(eq(schema.users.id, viewer.sub));
     const prefs = await this.preferencesFor(viewer.sub);
     return {
-      types: NOTIFICATION_TYPES.map((type) => ({
+      types: NOTIFICATION_TYPES.filter(
+        (type) => viewer.role !== 'player' || !STAFF_NOTIFICATION_TYPES.has(type),
+      ).map((type) => ({
         type,
         group: CATALOG[type].group,
         critical: CATALOG[type].critical,

@@ -26,6 +26,7 @@ export { uploadsApi } from './uploads';
 export { disputesApi } from './disputes';
 export { notificationsApi } from './notifications';
 export { dmApi } from './dm';
+export { roomsApi } from './rooms';
 export { betaApi } from './beta';
 export { walletApi, adminWalletApi, kycApi, limitsApi } from './wallet';
 export { tournamentsApi, organizersApi, adminTournamentsApi } from './tournaments';
@@ -70,6 +71,7 @@ export type {
   FriendRequestItem,
   FriendState,
 } from './dm';
+export type { Room, RoomItem, RoomMessage } from './rooms';
 export type {
   MatchStateEvent,
   BoardChangedEvent,

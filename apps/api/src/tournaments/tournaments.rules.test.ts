@@ -6,6 +6,7 @@ import {
   draftProblems,
   matchTiming,
   winsNeeded,
+  needsReview,
   nextStatus,
   potAndFee,
   splitPrizes,
@@ -87,10 +88,27 @@ describe('draftProblems', () => {
   });
 });
 
+describe('draftProblems with a clock', () => {
+  it('rejects a draft whose registration has already closed', () => {
+    const d = draft();
+    const closes = d.registrationClosesAt.getTime();
+    expect(draftProblems(d, new Date(closes))).toEqual(['registration_already_closed']);
+    expect(draftProblems(d, new Date(closes - 1))).toEqual([]);
+  });
+});
+
+describe('needsReview', () => {
+  it('reviews only paid events hosted by players', () => {
+    expect(needsReview({ entryFeeMinor: 100 }, false)).toBe(true);
+    expect(needsReview({ entryFeeMinor: 0 }, false)).toBe(false);
+    expect(needsReview({ entryFeeMinor: 100 }, true)).toBe(false);
+  });
+});
+
 describe('nextStatus', () => {
   it('sends a player-hosted event to review and a staff event straight to registration', () => {
     expect(nextStatus('draft', 'submit')).toBe('pending_review');
-    expect(nextStatus('draft', 'submit', { hostIsStaff: true })).toBe('registration_open');
+    expect(nextStatus('draft', 'submit', { skipReview: true })).toBe('registration_open');
   });
 
   it('walks the happy path', () => {

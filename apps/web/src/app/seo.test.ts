@@ -17,7 +17,11 @@ const disallowed = () => {
   const rule = Array.isArray(rules) ? rules[0]! : rules;
   return ([] as string[]).concat(rule.disallow ?? []);
 };
-const blocks = (path: string) => disallowed().some((prefix) => path.startsWith(prefix));
+/** robots.txt matching: a prefix, or the exact path when the rule ends in `$`. */
+const blocks = (path: string) =>
+  disallowed().some((rule) =>
+    rule.endsWith('$') ? path === rule.slice(0, -1) : path.startsWith(rule),
+  );
 const sitemapPaths = () => sitemap().map((e) => new URL(e.url).pathname.replace(/\/$/, ''));
 
 describe('robots and sitemap (pre-deploy audit 2026-11-27)', () => {
@@ -27,6 +31,11 @@ describe('robots and sitemap (pre-deploy audit 2026-11-27)', () => {
     for (const route of privateRoutes) expect(blocks(route), route).toBe(true);
     expect(blocks('/profile/01a21d66-cc1d-70cf-beea-823e197e0386')).toBe(true);
     expect(blocks('/matches/01a21d66-cc1d-70cf-beea-823e197e0386')).toBe(true);
+  });
+
+  it('hides community rooms but keeps the public community rules page', () => {
+    expect(blocks('/community/01a21d66-cc1d-70cf-beea-823e197e0386')).toBe(true);
+    expect(blocks('/community-rules')).toBe(false);
   });
 
   it('uses path prefixes, not bracketed route patterns that match nothing', () => {
