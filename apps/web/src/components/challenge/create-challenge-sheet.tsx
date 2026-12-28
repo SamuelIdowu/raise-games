@@ -213,7 +213,7 @@ export function CreateChallengeSheet({
       size="lg"
       footer={
         step === 'form' ? (
-          <div className="gap-2">
+          <div className="flex flex-col gap-2">
             <Button variant="ghost" fullWidth onClick={onClose}>
               Close
             </Button>
@@ -239,7 +239,7 @@ export function CreateChallengeSheet({
               Back
             </Button>
             <Button fullWidth loading={busy} onClick={submit}>
-              {audience === 'open' ? 'Post challenge' : 'Send challenge'}
+              {audience === 'open' ? 'Post challenge' : 'Confirm challenge'}
             </Button>
           </div>
         )

@@ -1118,7 +1118,7 @@ export const reports = pgTable(
 // Conversations are scoped: one per match now, DM pairs later (Sprint 14).
 // ---------------------------------------------------------------------------
 
-export const conversationScopeEnum = pgEnum('conversation_scope', ['match', 'dm']);
+export const conversationScopeEnum = pgEnum('conversation_scope', ['match', 'dm', 'room']);
 
 export const conversations = pgTable(
   'conversations',
@@ -1129,13 +1129,19 @@ export const conversations = pgTable(
     matchId: uuid('match_id').references(() => matches.id, { onDelete: 'cascade' }),
     /** Canonical (sorted) user pair key when scope = 'dm'. Reserved for Sprint 14. */
     dmPairKey: text('dm_pair_key'),
-    /** Written by the lock sweeper once the 72h window has passed; reads also compute it. */
+    /** Set when scope = 'room': the game's community room. One room per game. */
+    gameId: uuid('game_id').references(() => games.id),
+    /**
+     * Match chats: written by the lock sweeper once the 72h window has passed; reads also
+     * compute it. Rooms: a moderator closed the room.
+     */
     lockedAt: timestamp('locked_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex('conversations_match_uq').on(t.matchId),
     uniqueIndex('conversations_dm_pair_uq').on(t.dmPairKey),
+    uniqueIndex('conversations_game_uq').on(t.gameId),
   ],
 );
 
@@ -1151,6 +1157,8 @@ export const conversationParticipants = pgTable(
     /** Per-conversation mute (Sprint 14 enforcement; stored now). */
     mutedAt: timestamp('muted_at', { withTimezone: true }),
     lastReadAt: timestamp('last_read_at', { withTimezone: true }),
+    /** Rooms only: a moderator stopped this player posting until then. */
+    silencedUntil: timestamp('silenced_until', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -1180,6 +1188,8 @@ export const messages = pgTable(
     body: text('body').notNull(),
     clientMsgId: uuid('client_msg_id'),
     flagged: boolean('flagged').notNull().default(false),
+    /** Rooms only: hidden from players by a moderator. The body stays as evidence. */
+    removedAt: timestamp('removed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

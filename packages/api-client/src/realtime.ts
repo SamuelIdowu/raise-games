@@ -13,6 +13,12 @@ export const ServerEvents = {
   DmMessage: 'dm:message',
   /** Audit B32: a challenge appeared on or left the board (BoardChangedEvent). */
   BoardChanged: 'board:changed',
+  /** Community rooms: a new message (RoomMessage), to sockets watching that room. */
+  RoomMessage: 'room:message',
+  /** A moderator hid a message: { conversationId, messageId, body }. */
+  RoomMessageRemoved: 'room:message-removed',
+  /** The room was closed or reopened: { conversationId }. */
+  RoomChanged: 'room:changed',
   AuthRevoked: 'auth:revoked',
 } as const;
 
@@ -20,6 +26,8 @@ export const ClientEvents = {
   MatchSubscribe: 'match:subscribe',
   MatchUnsubscribe: 'match:unsubscribe',
   ChatSend: 'chat:send',
+  RoomSubscribe: 'room:subscribe',
+  RoomUnsubscribe: 'room:unsubscribe',
 } as const;
 
 export interface MatchStateEvent {

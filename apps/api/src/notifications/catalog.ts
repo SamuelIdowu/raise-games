@@ -46,9 +46,16 @@ export const NOTIFICATION_TYPES = [
   'tournament_prize_won',
   'tournament_cancelled',
   'tournament_reviewed',
+  // Staff only: a player-hosted event is waiting for review.
+  'tournament_review_needed',
   'organizer_reviewed',
 ] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
+
+/** Sent to moderators and admins only, so players do not see them in their preferences. */
+export const STAFF_NOTIFICATION_TYPES: ReadonlySet<NotificationType> = new Set([
+  'tournament_review_needed',
+]);
 
 export type Params = Record<string, string | number | null>;
 
@@ -430,6 +437,15 @@ export const CATALOG: Record<NotificationType, CatalogEntry> = {
         p.note ?? (p.approved ? 'Players can join now.' : 'Edit the draft and submit it again.'),
       ),
     link: (p) => `/tournaments/${p.tournamentId}`,
+  },
+  tournament_review_needed: {
+    group: 'account',
+    defaults: { push: true, email: false },
+    critical: false,
+    icon: 'flag',
+    title: (p) => `${p.title} is waiting for review`,
+    body: (p) => `Submitted by ${name(p, 'from')}. Players cannot join until staff approve it.`,
+    link: () => '/admin/tournaments',
   },
   organizer_reviewed: {
     group: 'account',

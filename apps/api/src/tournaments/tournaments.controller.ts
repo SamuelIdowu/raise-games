@@ -164,6 +164,8 @@ export class OrganizersController {
     return {
       application: await this.organizers.mine(user.sub),
       canHost: await this.tournaments.canHost(user),
+      // Staff-hosted events open without review, whatever they charge.
+      skipsReview: TournamentsService.isStaff(user),
     };
   }
 

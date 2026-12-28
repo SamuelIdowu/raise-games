@@ -31,8 +31,9 @@ const EVIDENCE_NEEDED = (matchColumn: string) =>
  *
  * - Screenshots past the period: the stored file and thumbnail are deleted from storage;
  *   the upload row stays with its hashes, so reused-screenshot detection keeps working.
- * - Match chat messages past the period after the chat locked are deleted; messages that
- *   were reported or flagged are kept as moderation evidence.
+ * - Match chat messages past the period after the chat locked are deleted, and community
+ *   room messages past the period after they were sent; messages that were reported or
+ *   flagged are kept as moderation evidence.
  * - Nothing tied to a match still in play or in a non-final dispute is touched.
  */
 @Injectable()
@@ -93,7 +94,8 @@ export class RetentionService {
           SELECT msg.id, msg.created_at
           FROM messages msg
           JOIN conversations c ON c.id = msg.conversation_id
-          WHERE c.scope = 'match' AND c.locked_at IS NOT NULL AND c.locked_at < ${cutoff}
+          WHERE ((c.scope = 'match' AND c.locked_at IS NOT NULL AND c.locked_at < ${cutoff})
+              OR (c.scope = 'room' AND msg.created_at < ${cutoff}))
             AND NOT ${EVIDENCE_NEEDED('c.match_id')}
             AND NOT EXISTS (SELECT 1 FROM message_reports r WHERE r.message_id = msg.id)
             AND NOT EXISTS (SELECT 1 FROM chat_flags f WHERE f.message_id = msg.id)

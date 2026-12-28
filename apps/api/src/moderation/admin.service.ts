@@ -726,19 +726,20 @@ export class AdminService {
       reporter_name: string | null;
       body_snapshot: string | null;
       match_id: string | null;
-      scope: 'match' | 'dm' | null;
+      scope: 'match' | 'dm' | 'room' | null;
+      conversation_id: string | null;
       context: unknown;
     }>(sql`
       SELECT * FROM (
         SELECT 'report' AS kind, r.id, r.reason, r.note, r.status, r.created_at, r.subject_type, r.subject_id,
                CASE WHEN r.subject_type = 'user' THEN r.subject_id ELSE (SELECT c.poster_id FROM challenges c WHERE c.id = r.subject_id) END AS subject_user_id,
                u.display_name AS reporter_name, NULL::text AS body_snapshot, NULL::uuid AS match_id,
-               NULL::text AS scope, NULL::jsonb AS context
+               NULL::text AS scope, NULL::uuid AS conversation_id, NULL::jsonb AS context
         FROM reports r JOIN users u ON u.id = r.reporter_id WHERE r.status = ${q.status}
         UNION ALL
         SELECT 'message' AS kind, mr.id, mr.reason, mr.note, mr.status, mr.created_at, 'message', mr.message_id,
                (SELECT m.sender_id FROM messages m WHERE m.id = mr.message_id AND m.created_at = mr.message_created_at LIMIT 1),
-               u.display_name, mr.body_snapshot, c.match_id, c.scope::text, ctx.messages
+               u.display_name, mr.body_snapshot, c.match_id, c.scope::text, c.id, ctx.messages
         FROM message_reports mr JOIN users u ON u.id = mr.reporter_id
         JOIN conversations c ON c.id = mr.conversation_id
         LEFT JOIN message_report_contexts ctx ON ctx.report_id = mr.id
@@ -747,7 +748,7 @@ export class AdminService {
         -- Keyword-filter hits (F7.3 filter, F14.3): no reporter, the filter flagged it.
         SELECT 'flag' AS kind, f.id, array_to_string(ARRAY(SELECT jsonb_array_elements_text(f.categories)), ', '),
                NULL, f.status, f.created_at, 'message', f.message_id,
-               m.sender_id, NULL, m.body, c.match_id, c.scope::text, NULL::jsonb
+               m.sender_id, NULL, m.body, c.match_id, c.scope::text, c.id, NULL::jsonb
         FROM chat_flags f
         JOIN conversations c ON c.id = f.conversation_id
         LEFT JOIN messages m ON m.id = f.message_id AND m.created_at = f.message_created_at

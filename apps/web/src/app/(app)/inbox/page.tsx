@@ -31,6 +31,7 @@ import { AppPage } from '@/components/app/AppPage';
 import { MyChallengesRail, NextMatchRail } from '@/components/app/widgets';
 import { setUnread, useBadges } from '@/lib/badges';
 import { useDmEnabled } from '@/features/dm/dm-kit';
+import { useRooms } from '@/features/community/use-room';
 import { disablePush, enablePush, currentSubscription, pushSupport } from '@/lib/push';
 import { formatClock, userTimeZone } from '@/lib/time';
 
@@ -263,15 +264,33 @@ function Notifications() {
 
 function Messages() {
   const { enabled: dmOn } = useDmEnabled();
+  const rooms = useRooms().data;
   return (
     <div className="space-y-6">
       {dmOn ? <DirectMessages /> : null}
       <section aria-labelledby="match-chats-heading" className="space-y-2">
-        <h2 id="match-chats-heading" className={dmOn ? 'label-caps text-fg-muted' : 'sr-only'}>
+        <h2 id="match-chats-heading" className="eyebrow">
           Match chats
         </h2>
+        <p className="text-body-sm text-fg-muted">
+          One private chat for each match, for you and your opponent. It opens when a challenge is
+          accepted.
+        </p>
         <MatchChats />
       </section>
+      {rooms ? (
+        <section aria-labelledby="rooms-heading" className="space-y-2">
+          <h2 id="rooms-heading" className="eyebrow">
+            Community rooms
+          </h2>
+          <p className="text-body-sm text-fg-muted">
+            Public chat with everyone who plays your games.{' '}
+            <Link href="/community" className="text-accent hover:underline">
+              Open Community
+            </Link>
+          </p>
+        </section>
+      ) : null}
     </div>
   );
 }
@@ -397,12 +416,14 @@ function DirectMessages() {
             Blocked players
           </Link>
         </div>
+        <p className="text-body-sm text-fg-muted">
+          Private messages with friends and players you have finished a match with.
+        </p>
         {!dms ? (
           <SkeletonCard />
         ) : dms.length === 0 ? (
           <p className="surface-card rounded-card px-4 py-3 text-body-sm text-fg-muted">
-            You can message players you have finished a match with or added as friends. Open their
-            profile to start.
+            No direct messages yet. Open a player’s profile to start one.
           </p>
         ) : (
           <ul className="divide-y divide-line surface-card rounded-card">
@@ -547,6 +568,7 @@ const TYPE_LABELS: Record<NotificationType, string> = {
   tournament_prize_won: 'You win a tournament prize',
   tournament_cancelled: 'A tournament you joined is cancelled',
   tournament_reviewed: 'Your tournament is reviewed',
+  tournament_review_needed: 'A tournament needs staff review',
   organizer_reviewed: 'Your organizer application is reviewed',
 };
 

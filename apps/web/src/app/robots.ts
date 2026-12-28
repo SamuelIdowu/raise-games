@@ -18,6 +18,9 @@ const PRIVATE_PREFIXES = [
   '/leaderboard',
   '/profile',
   '/messages',
+  // Exact page and room URLs only: '/community' alone would also hide '/community-rules'.
+  '/community$',
+  '/community/',
   '/inbox',
   '/settings',
   '/tournaments',

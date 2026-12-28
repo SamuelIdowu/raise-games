@@ -20,12 +20,20 @@ export const ServerEvents = {
   DmMessage: 'dm:message',
   /** Audit B32: a challenge appeared on or left the board (BoardChangedEvent). */
   BoardChanged: 'board:changed',
+  /** Community rooms: a new message (RoomMessageDto), to sockets watching that room. */
+  RoomMessage: 'room:message',
+  /** A moderator hid a message: { conversationId, messageId, body }. */
+  RoomMessageRemoved: 'room:message-removed',
+  /** The room was closed or reopened: { conversationId }. */
+  RoomChanged: 'room:changed',
 } as const;
 
 export const ClientEvents = {
   MatchSubscribe: 'match:subscribe',
   MatchUnsubscribe: 'match:unsubscribe',
   ChatSend: 'chat:send',
+  RoomSubscribe: 'room:subscribe',
+  RoomUnsubscribe: 'room:unsubscribe',
 } as const;
 
 export interface ChatMessageDto {
@@ -63,6 +71,8 @@ export interface NotificationEvent {
 }
 
 export const matchRoom = (matchId: string) => `match:${matchId}`;
+/** Sockets watching one community room (joined through `room:subscribe`). */
+export const communityRoom = (conversationId: string) => `room:${conversationId}`;
 /** Every socket joins this room on connect: open-board changes (audit B32). */
 export const BOARD_ROOM = 'board';
 

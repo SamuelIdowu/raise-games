@@ -1,8 +1,9 @@
 'use client';
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { chatApi, type MatchPlayer, type ReportReason } from '@raise/api-client';
-import { Banner, Button, Icon, Sheet, useToast } from '@/components/ui';
+import { Banner, Button, Icon, Sheet, useToast, type IconName } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { formatClock } from '@/lib/time';
 import type { ChatEntry } from '@/lib/use-match-room';
@@ -17,6 +18,12 @@ const REASONS: Array<{ value: ReportReason; label: string }> = [
   { value: 'spam', label: 'Spam' },
   { value: 'other', label: 'Something else' },
 ];
+
+export interface StaffAction {
+  label: string;
+  icon: IconName;
+  onSelect: () => void;
+}
 
 function charCount(text: string): number {
   return [...text].length;
@@ -45,6 +52,9 @@ export function MatchChat({
   blockNote,
   reportNote = 'Moderators can read this match chat when reviewing reports and disputes.',
   onBlocked,
+  showNames = false,
+  onLoadOlder,
+  staffActions,
 }: {
   matchId: string | null;
   meId: string | null;
@@ -65,6 +75,12 @@ export function MatchChat({
   blockNote?: string;
   reportNote?: string;
   onBlocked?: () => void;
+  /** Rooms: more than two people talk, so each message shows who sent it. */
+  showNames?: boolean;
+  /** Shows "Earlier messages" at the top while there are more. */
+  onLoadOlder?: () => void;
+  /** Rooms: extra menu items for moderators. */
+  staffActions?: (entry: ChatEntry) => StaffAction[];
 }) {
   const listRef = useRef<HTMLOListElement>(null);
   const stickToBottom = useRef(true);
@@ -115,6 +131,13 @@ export function MatchChat({
         {messages.length === 0 ? (
           <li className="py-8 text-center text-caption text-fg-muted">{emptyText}</li>
         ) : null}
+        {onLoadOlder ? (
+          <li className="text-center">
+            <Button size="sm" variant="ghost" onClick={onLoadOlder}>
+              Earlier messages
+            </Button>
+          </li>
+        ) : null}
         {messages.map((m) =>
           m.kind === 'system' ? (
             <li key={m.id} className="py-1 text-center text-caption text-fg-muted">
@@ -126,10 +149,16 @@ export function MatchChat({
               entry={m}
               own={m.senderId === meId}
               senderName={nameOf(m.senderId)}
+              showName={showNames}
               onRetry={onRetry}
               onAction={
-                canSend && m.senderId !== meId && m.delivery === 'sent'
+                canSend && m.senderId !== meId && m.delivery === 'sent' && !isRemoved(m)
                   ? (mode) => setAction({ entry: m, mode })
+                  : undefined
+              }
+              extra={
+                m.senderId !== meId && m.delivery === 'sent' && !isRemoved(m)
+                  ? staffActions?.(m)
                   : undefined
               }
             />
@@ -231,18 +260,25 @@ export function MatchChat({
   );
 }
 
+/** Room messages a moderator hid carry `removed` (see RoomMessage). */
+const isRemoved = (m: ChatEntry) => 'removed' in m && m.removed === true;
+
 function MessageBubble({
   entry,
   own,
   senderName,
+  showName,
   onRetry,
   onAction,
+  extra = [],
 }: {
   entry: ChatEntry;
   own: boolean;
   senderName: string;
+  showName: boolean;
   onRetry: (clientMsgId: string) => void;
   onAction?: (mode: 'report' | 'block') => void;
+  extra?: StaffAction[];
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -268,6 +304,14 @@ function MessageBubble({
 
   return (
     <li className={cn('flex flex-col', own ? 'items-end' : 'items-start')}>
+      {showName && !own && entry.senderId ? (
+        <Link
+          href={`/profile/${entry.senderId}`}
+          className="px-1 text-caption font-semibold text-fg-muted hover:underline"
+        >
+          {senderName}
+        </Link>
+      ) : null}
       <div className={cn('group flex max-w-[85%] items-start gap-1', own && 'flex-row-reverse')}>
         <div
           className={cn(
@@ -277,7 +321,14 @@ function MessageBubble({
           )}
         >
           <span className="sr-only">{own ? 'You' : senderName}: </span>
-          <p className="whitespace-pre-wrap break-words">{entry.body}</p>
+          <p
+            className={cn(
+              'whitespace-pre-wrap break-words',
+              isRemoved(entry) && 'italic text-fg-muted',
+            )}
+          >
+            {entry.body}
+          </p>
         </div>
         {onAction ? (
           <div ref={menuRef} className="relative">
@@ -298,18 +349,23 @@ function MessageBubble({
               >
                 {(
                   [
-                    { mode: 'report', label: 'Report', icon: 'flag' },
-                    { mode: 'block', label: `Block ${senderName}`, icon: 'ban' },
-                  ] as const
+                    { label: 'Report', icon: 'flag', onSelect: () => onAction('report') },
+                    {
+                      label: `Block ${senderName}`,
+                      icon: 'ban',
+                      onSelect: () => onAction('block'),
+                    },
+                    ...extra,
+                  ] satisfies StaffAction[]
                 ).map((item) => (
                   <button
-                    key={item.mode}
+                    key={item.label}
                     type="button"
                     role="menuitem"
                     className="flex min-h-11 w-full items-center gap-2 px-3 text-left text-body-sm text-fg hover:bg-overlay"
                     onClick={() => {
                       setMenuOpen(false);
-                      onAction(item.mode);
+                      item.onSelect();
                     }}
                   >
                     <Icon name={item.icon} size={14} aria-hidden /> {item.label}

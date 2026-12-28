@@ -9,6 +9,7 @@ import {
   Button,
   ButtonLink,
   EmptyState,
+  Input,
   PageHeader,
   Sheet,
   SkeletonCard,
@@ -26,9 +27,10 @@ import {
   TournamentStatusChip,
   feeLabel,
   ordinal,
+  useOrganizerStatus,
   useTournament,
 } from '@/features/tournaments/tournament-kit';
-import { formatDateTime } from '@/lib/datetime';
+import { formatDateTime, toLocalInput } from '@/lib/datetime';
 import { formatBps, formatMinor } from '@/lib/money';
 import { refresh } from '@/lib/use-api';
 import { useNow } from '@/lib/use-now';
@@ -152,7 +154,12 @@ function StatusBanner({ t }: { t: TournamentDetail }) {
     );
   }
   if (t.status === 'pending_review') {
-    return <Banner variant="system">This event is waiting for review by RAISE staff.</Banner>;
+    return (
+      <Banner variant="system">
+        This event is waiting for review by RAISE staff. Players can see it and join once it is
+        approved. We will notify you.
+      </Banner>
+    );
   }
   if (t.status === 'draft' && t.reviewNote) {
     return <Banner variant="needs-action">Changes requested: {t.reviewNote}</Banner>;
@@ -303,6 +310,9 @@ function OrganizerPanel({ t }: { t: TournamentDetail }) {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [dq, setDq] = useState<string | null>(null);
   const [reason, setReason] = useState('');
+  const [datesOpen, setDatesOpen] = useState(false);
+  const skipsReview = useOrganizerStatus().data?.skipsReview ?? false;
+  const reviewed = t.entryFeeMinor > 0 && !skipsReview;
   const now = useNow();
   const finished = t.status === 'completed' || t.status === 'cancelled';
   const canStart =
@@ -315,8 +325,13 @@ function OrganizerPanel({ t }: { t: TournamentDetail }) {
         {t.status === 'draft' ? (
           <>
             <p className="text-fg-subtle">
-              Submit when the details are final. Player-hosted events are reviewed first.
+              {reviewed
+                ? 'Submit when the details are final. Events with an entry fee are reviewed first.'
+                : 'Publish when the details are final. Players can join straight away.'}
             </p>
+            <Button fullWidth variant="outline" onClick={() => setDatesOpen(true)}>
+              Change dates
+            </Button>
             <Button
               fullWidth
               loading={busy === 'submit'}
@@ -324,7 +339,7 @@ function OrganizerPanel({ t }: { t: TournamentDetail }) {
                 void run('submit', () => tournamentsApi.submit(t.id), 'Submitted', t.id)
               }
             >
-              Submit
+              {reviewed ? 'Submit for review' : 'Publish tournament'}
             </Button>
           </>
         ) : null}
@@ -354,6 +369,7 @@ function OrganizerPanel({ t }: { t: TournamentDetail }) {
           </Button>
         ) : null}
       </div>
+      {datesOpen ? <DatesSheet t={t} onClose={() => setDatesOpen(false)} /> : null}
 
       {t.status === 'in_progress' || t.status === 'registration_open' || t.status === 'check_in' ? (
         <details className="text-body-sm">
@@ -431,6 +447,77 @@ function OrganizerPanel({ t }: { t: TournamentDetail }) {
         </div>
       </Sheet>
     </RailCard>
+  );
+}
+
+/** Moves a draft's dates, for one that was sent back or whose registration has passed. */
+function DatesSheet({ t, onClose }: { t: TournamentDetail; onClose: () => void }) {
+  const { toast } = useToast();
+  const [busy, setBusy] = useState(false);
+  const [opens, setOpens] = useState(() => toLocalInput(new Date(t.registrationOpensAt)));
+  const [closes, setCloses] = useState(() => toLocalInput(new Date(t.registrationClosesAt)));
+  const [starts, setStarts] = useState(() => toLocalInput(new Date(t.startsAt)));
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await tournamentsApi.update(t.id, {
+        registrationOpensAt: new Date(opens).toISOString(),
+        registrationClosesAt: new Date(closes).toISOString(),
+        startsAt: new Date(starts).toISOString(),
+      });
+      refresh(`tournaments:detail:${t.id}`);
+      refresh('tournaments:list');
+      toast({ title: 'Dates saved', variant: 'status' });
+      onClose();
+    } catch (e) {
+      toast({
+        title: 'Could not save the dates',
+        description: e instanceof Error ? e.message : undefined,
+        variant: 'error',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet
+      open
+      onClose={onClose}
+      title="Change dates"
+      footer={
+        <Button
+          fullWidth
+          loading={busy}
+          disabled={!opens || !closes || !starts}
+          onClick={() => void save()}
+        >
+          Save dates
+        </Button>
+      }
+    >
+      <div className="space-y-4">
+        <Input
+          label="Registration opens"
+          type="datetime-local"
+          value={opens}
+          onChange={(e) => setOpens(e.target.value)}
+        />
+        <Input
+          label="Registration closes"
+          type="datetime-local"
+          value={closes}
+          onChange={(e) => setCloses(e.target.value)}
+        />
+        <Input
+          label="Starts"
+          type="datetime-local"
+          value={starts}
+          onChange={(e) => setStarts(e.target.value)}
+        />
+      </div>
+    </Sheet>
   );
 }
 

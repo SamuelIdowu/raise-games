@@ -31,6 +31,7 @@ import {
   useOrganizerStatus,
 } from '@/features/tournaments/tournament-kit';
 import { cn } from '@/lib/cn';
+import { toLocalInput } from '@/lib/datetime';
 import { formatMinor, parseMajorToMinor } from '@/lib/money';
 import { refresh } from '@/lib/use-api';
 
@@ -67,8 +68,7 @@ const PRESETS: ReadonlyArray<{ label: string; table: PrizeShare[] }> = [
 function localIn(hours: number): string {
   const d = new Date(Date.now() + hours * 3600_000);
   d.setMinutes(0, 0, 0);
-  const off = d.getTimezoneOffset() * 60_000;
-  return new Date(d.getTime() - off).toISOString().slice(0, 16);
+  return toLocalInput(d);
 }
 
 const toIso = (local: string) => new Date(local).toISOString();
@@ -117,6 +117,8 @@ export default function NewTournamentPage() {
     : (game?.formats[0]?.key ?? '');
 
   const feeMinor = parseMajorToMinor(fee) ?? -1;
+  // Matches needsReview() on the API: only paid events hosted by players wait for staff.
+  const reviewed = feeMinor > 0 && !organizer.data?.skipsReview;
   const elimination = format === 'single_elim' || format === 'double_elim';
   const prizeSum = prizeTable.reduce((s, p) => s + p.bps, 0);
   const estPool = feeMinor > 0 ? feeMinor * Number(maxPlayers || 0) : 0;
@@ -188,8 +190,8 @@ export default function NewTournamentPage() {
           title: status === 'pending_review' ? 'Sent for review' : 'Tournament published',
           description:
             status === 'pending_review'
-              ? 'RAISE staff check every player-hosted event before it opens.'
-              : undefined,
+              ? 'RAISE staff check events with an entry fee. Follow it in Tournaments, Hosting.'
+              : 'Players can find it in Tournaments, Open.',
         });
       } else {
         toast({ title: 'Draft saved' });
@@ -577,13 +579,18 @@ export default function NewTournamentPage() {
         ) : null}
       </section>
 
+      <p className="text-body-sm text-fg-muted">
+        {reviewed
+          ? 'Events with an entry fee are checked by RAISE staff before players can join. We will notify you.'
+          : 'Your event opens as soon as you publish it.'}
+      </p>
       <div className="flex flex-wrap gap-3">
         <Button
           loading={busy === 'submit'}
           disabled={!body || !title.trim() || busy !== null}
           onClick={() => void save(true)}
         >
-          Submit
+          {reviewed ? 'Submit for review' : 'Publish tournament'}
         </Button>
         <Button
           variant="secondary"

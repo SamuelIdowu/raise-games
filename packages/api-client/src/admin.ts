@@ -221,7 +221,8 @@ export interface ReportItem {
   body_snapshot: string | null;
   match_id: string | null;
   /** Conversation scope for chat items. */
-  scope: 'match' | 'dm' | null;
+  scope: 'match' | 'dm' | 'room' | null;
+  conversation_id: string | null;
   /** DM reports: the conversation around the message, frozen at report time. */
   context: ReportContextMessage[] | null;
 }

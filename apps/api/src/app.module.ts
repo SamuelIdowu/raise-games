@@ -4,6 +4,7 @@ import { LoggerModule } from 'nestjs-pino';
 import { AuthModule } from './auth/auth.module';
 import { ChallengesModule } from './challenges/challenges.module';
 import { ChatModule } from './chat/chat.module';
+import { CommunityModule } from './community/community.module';
 import { ConsentModule } from './consent/consent.module';
 import { DisputesModule } from './disputes/disputes.controller';
 import { GamesModule } from './games/games.module';
@@ -76,6 +77,7 @@ import { ObservabilityModule } from './observability/observability.module';
     OpsModule,
     ObservabilityModule,
     DmModule,
+    CommunityModule,
     BetaModule,
     RealtimeModule,
   ],

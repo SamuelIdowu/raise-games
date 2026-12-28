@@ -21,7 +21,7 @@ export type ButtonSize = 'sm' | 'md' | 'lg';
 // Shape, shadow and press motion come from .btn-chamfer (globals.css):
 // rounded corners with the top-right corner cut at 45deg, sharp drop-shadow.
 const base =
-  'btn-chamfer group/btn inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap ' +
+  'btn-chamfer group/btn inline-flex items-center justify-center gap-2 whitespace-nowrap ' +
   'font-display text-[10px] font-bold uppercase tracking-[0.04em] leading-none ' +
   'disabled:pointer-events-none disabled:text-fg-disabled ' +
   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-hover';
@@ -64,7 +64,9 @@ export function buttonClasses({
   fullWidth = false,
   className,
 }: ButtonStyleOptions = {}) {
-  return cn(base, sizes[size], variants[variant], fullWidth && 'w-full', className);
+  // Full-width buttons may shrink, so two in one row share it. With shrink-0 each kept 100%
+  // of the row and the second one (the confirming action) landed outside the dialog.
+  return cn(base, sizes[size], variants[variant], fullWidth ? 'w-full' : 'shrink-0', className);
 }
 
 function Arrow() {
