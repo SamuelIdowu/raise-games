@@ -260,6 +260,13 @@
       "when": 1798321867157,
       "tag": "0036_community_rooms",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798472757481,
+      "tag": "0037_tournament_flags",
+      "breakpoints": true
     }
   ]
 }
