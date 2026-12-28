@@ -424,18 +424,21 @@ describe('Stage 3 - tournaments', () => {
     const host = authed(await user('t_host', 1000));
 
     // Switched off: players cannot host (staff still can).
-    const setHosting = async (enabled: boolean) => {
+    const setHosting = async (enabled: boolean, key = 'player_hosted_tournaments') => {
       await db
         .update(schema.featureFlags)
         .set({ enabled })
-        .where(
-          and(
-            inArray(schema.featureFlags.id, flagIds),
-            eq(schema.featureFlags.key, 'player_hosted_tournaments'),
-          ),
-        );
+        .where(and(inArray(schema.featureFlags.id, flagIds), eq(schema.featureFlags.key, key)));
       flags.invalidate();
     };
+    // Tournaments off altogether: nobody is offered the form, staff included.
+    await setHosting(false, 'tournaments');
+    try {
+      expect(await tournaments.canHost(host)).toBe(false);
+      expect(await tournaments.canHost(admin)).toBe(false);
+    } finally {
+      await setHosting(true, 'tournaments');
+    }
     await setHosting(false);
     try {
       await expect(tournaments.create(host, draft())).rejects.toMatchObject({

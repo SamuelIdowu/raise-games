@@ -198,8 +198,10 @@ export class TournamentsService {
    * with an entry fee go to staff review before registration opens (decision 2026-12-26).
    */
   async canHost(user: AuthedUser): Promise<boolean> {
-    if (TournamentsService.isStaff(user)) return true;
     const jurisdiction = await this.jurisdictionOf(user.sub);
+    // Off for everyone, staff included: otherwise the form opens and only fails on save.
+    if (!(await this.flags.isEnabled(FLAG_TOURNAMENTS, { jurisdiction }))) return false;
+    if (TournamentsService.isStaff(user)) return true;
     return this.flags.isEnabled(FLAG_PLAYER_HOSTED, { jurisdiction });
   }
 
