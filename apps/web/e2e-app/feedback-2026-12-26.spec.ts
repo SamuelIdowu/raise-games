@@ -88,6 +88,38 @@ test.describe('direct challenge', () => {
     });
   }
 
+  test('Review works when the games list arrives after the form opens', async ({ browser }) => {
+    const a = await createPlayer('slow_a');
+    const page = await as(browser, a);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route(/\/games(\?|$)/, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto('/play?create=1');
+    const sheet = page.getByRole('dialog', { name: 'Create challenge' });
+    const review = sheet.getByRole('button', { name: 'Review' });
+    await expect(review).toBeDisabled();
+    await expect(sheet.getByText('Loading games')).toBeVisible();
+    release();
+    await expect(review).toBeEnabled();
+    // The long form scrolls inside the sheet with no visible bar, on the dialog or its body.
+    const bars = await sheet.evaluate((dialog) =>
+      [dialog, ...dialog.querySelectorAll<HTMLElement>('div, ul')]
+        .filter((el) => el.scrollHeight > el.clientHeight + 1)
+        .filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY))
+        .map((el) => getComputedStyle(el).scrollbarWidth),
+    );
+    expect(bars.length).toBeGreaterThan(0);
+    expect(new Set(bars)).toEqual(new Set(['none']));
+    await review.click();
+    await expect(sheet.getByRole('button', { name: 'Post challenge' })).toBeInViewport({
+      ratio: 1,
+    });
+    await page.context().close();
+  });
+
   test('a declined challenge leaves the list', async ({ browser }) => {
     const a = await createPlayer('dc_a');
     const b = await createPlayer('dc_b');

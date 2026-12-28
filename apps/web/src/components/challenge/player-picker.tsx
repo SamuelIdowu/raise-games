@@ -125,7 +125,7 @@ export function PlayerPicker({
           {q.trim() ? `No players named “${q.trim()}” play this game.` : 'No other players yet.'}
         </p>
       ) : (
-        <ul className="max-h-64 divide-y divide-line overflow-y-auto rounded-control border border-line">
+        <ul className="no-scrollbar max-h-64 divide-y divide-line overflow-y-auto rounded-control border border-line">
           {results.map((p) => {
             const on = picked(p.userId);
             const disabled = !on && full && max > 1;

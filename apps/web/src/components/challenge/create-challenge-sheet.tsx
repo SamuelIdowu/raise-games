@@ -92,9 +92,15 @@ export function CreateChallengeSheet({
     target?.gameKey ??
     (initialGameKey && initialGameKey !== 'all' ? initialGameKey : games[0]?.key) ??
     '';
-  const [gameKey, setGameKey] = useState(firstGame);
-  const game = games.find((g) => g.key === gameKey);
-  const [formatKey, setFormatKey] = useState(game?.formats[0]?.key ?? '');
+  const [pickedGame, setGameKey] = useState(firstGame);
+  const [pickedFormat, setFormatKey] = useState('');
+  // Worked out on every render: the sheet can open before the games list arrives
+  // (/play?create=1), and defaults stored at that moment would stay empty. A direct
+  // target's game is never swapped for another one.
+  const game = games.find((g) => g.key === pickedGame) ?? (target ? undefined : games[0]);
+  const gameKey = game?.key ?? pickedGame;
+  const format = game?.formats.find((f) => f.key === pickedFormat) ?? game?.formats[0];
+  const formatKey = format?.key ?? '';
   const initial = useMemo(() => defaultStart(), []);
   const [date, setDate] = useState(initial.date);
   const [time, setTime] = useState(initial.time);
@@ -133,7 +139,6 @@ export function CreateChallengeSheet({
   const now = useNow(15_000);
   const startsAt = toStart(date, time);
   const endsAt = startsAt ? new Date(startsAt.getTime() + duration * 60_000) : null;
-  const format = game?.formats.find((f) => f.key === formatKey);
   const startError = !startsAt
     ? 'Pick a date and start time'
     : startsAt.getTime() <= now + 5 * 60_000
@@ -223,6 +228,7 @@ export function CreateChallengeSheet({
               hint={
                 !canReview
                   ? (audienceError ??
+                    (game ? null : 'Loading games') ??
                     startError ??
                     stakeError ??
                     (rulesTooLong ? 'Rules are too long' : undefined))

@@ -271,6 +271,14 @@
 }
 
 @layer utilities {
+  /* Still scrolls by touch, wheel and keyboard; only the bar is hidden. */
+  .no-scrollbar {
+    scrollbar-width: none;
+  }
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
   .text-balance {
     text-wrap: balance;
   }
