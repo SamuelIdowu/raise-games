@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "RAISE — competitive gaming challenge platform (monorepo)",
-  "packageManager": "pnpm@12.4.1",
+  "packageManager": "pnpm@12.10.0",
   "engines": {
     "node": ">=20"
   },
