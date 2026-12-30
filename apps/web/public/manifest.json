@@ -3,7 +3,7 @@
   "short_name": "RAISE",
   "description": "Free 1v1 challenges for eFootball, Call of Duty: Mobile and PUBG Mobile. Create, play and settle results with verified proof.",
   "id": "/",
-  "start_url": "/",
+  "start_url": "/home",
   "scope": "/",
   "display": "standalone",
   "background_color": "#0A0C0D",
