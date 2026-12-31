@@ -1,9 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { isAuthenticated } from '@raise/api-client';
 import {
   Accordion,
   ButtonLink,
@@ -17,6 +14,7 @@ import {
 } from '@/components/ui';
 import { cn } from '@/lib/cn';
 import { SIGN_IN_PATH } from '@/lib/sign-in';
+import { useSignedIn } from '@/lib/use-signed-in';
 
 const GAMES = ['eFootball', 'Call of Duty: Mobile', 'PUBG Mobile'];
 
@@ -180,15 +178,17 @@ function StepHeader({ index, icon }: { index: number; icon: PixelIconName }) {
   );
 }
 
+/** Sign-up for visitors; signed-in players, who may browse this page too, go to the app. */
+function StartLink({ label, variant }: { label: string; variant?: 'white' }) {
+  const signedIn = useSignedIn();
+  return (
+    <ButtonLink href={signedIn ? '/home' : SIGN_IN_PATH} variant={variant} arrow>
+      {signedIn ? 'Open app' : label}
+    </ButtonLink>
+  );
+}
+
 export default function LandingPage() {
-  const router = useRouter();
-
-  // Signed-in players land on their dashboard. Tokens live in localStorage, so this
-  // can only run on the client.
-  useEffect(() => {
-    if (isAuthenticated()) router.replace('/home');
-  }, [router]);
-
   return (
     <div className="-mt-8 lg:-mt-16">
       {/* Hero */}
@@ -208,9 +208,7 @@ export default function LandingPage() {
             and every result is settled with proof.
           </p>
           <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-            <ButtonLink href={SIGN_IN_PATH} arrow>
-              Start playing now!
-            </ButtonLink>
+            <StartLink label="Start playing now!" />
             <ButtonLink href="/leaderboard" variant="secondary" arrow>
               View leaderboard
             </ButtonLink>
@@ -311,11 +309,7 @@ export default function LandingPage() {
         <PromoBanner
           eyebrow="Free to play"
           title="Get started now!"
-          action={
-            <ButtonLink href={SIGN_IN_PATH} variant="white" arrow>
-              Create free account
-            </ButtonLink>
-          }
+          action={<StartLink label="Create free account" variant="white" />}
         >
           Post a challenge, play your rival, and build a rating that means something.
         </PromoBanner>
@@ -346,9 +340,7 @@ export default function LandingPage() {
               Your rating, record and reputation are public, so you always know who you are about to
               play.
             </p>
-            <ButtonLink href={SIGN_IN_PATH} arrow>
-              Start playing now!
-            </ButtonLink>
+            <StartLink label="Start playing now!" />
           </div>
         </section>
       </div>
@@ -406,9 +398,7 @@ export default function LandingPage() {
             accepts, the match room opens and the clock starts.
           </p>
           <div className="mt-7 flex justify-center">
-            <ButtonLink href={SIGN_IN_PATH} variant="white" arrow>
-              Create free account
-            </ButtonLink>
+            <StartLink label="Create free account" variant="white" />
           </div>
           <p className="mt-4 flex items-center justify-center gap-1.5 text-[10px] text-fg-subtle">
             <Icon name="shield" size={12} /> Free to play. Every result settled with proof.

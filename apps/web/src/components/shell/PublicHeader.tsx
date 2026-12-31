@@ -1,11 +1,10 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
 import Link from 'next/link';
-import { isAuthenticated } from '@raise/api-client';
 import { ButtonLink } from '@/components/ui';
 import { Logo } from './TopNav';
 import { SIGN_IN_PATH } from '@/lib/sign-in';
+import { useSignedIn } from '@/lib/use-signed-in';
 
 const LINKS = [
   { href: '/#how-heading', label: 'How it works' },
@@ -20,12 +19,7 @@ const LINKS = [
  * `minimal` drops the links and CTAs for onboarding, where the only way out is forward.
  */
 export function PublicHeader({ minimal = false }: { minimal?: boolean }) {
-  // Tokens live in localStorage: unknown (null) on the server, read on the client.
-  const signedIn = useSyncExternalStore<boolean | null>(
-    () => () => {},
-    () => isAuthenticated(),
-    () => null,
-  );
+  const signedIn = useSignedIn();
 
   return (
     <header className="sticky top-0 z-nav border-b border-line bg-bg">
