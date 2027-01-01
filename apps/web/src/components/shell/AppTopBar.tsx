@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { Avatar, ButtonLink, Icon, Sheet } from '@/components/ui';
 import { signOut } from '@/lib/session';
 import { useBadges } from '@/lib/badges';
@@ -9,16 +10,15 @@ import { useMyProfiles } from '@/lib/app-data';
 import { GameSwitcher } from './GameSwitcher';
 import { PlayerCard, SidebarNav } from './Sidebar';
 import { Logo } from './TopNav';
-import { useSidebarCollapsed } from './sidebar-state';
 
 /**
- * Dashboard top bar. Desktop: game switcher on the left; Create challenge, inbox bell and
+ * Dashboard top bar. Desktop: back button and game switcher on the left; Create challenge, inbox bell and
  * the player avatar on the right (the sidebar carries navigation). Below lg: menu button
  * and logo, with the same nav in a sheet.
  */
 export function AppTopBar() {
   const [open, setOpen] = useState(false);
-  const [collapsed, toggleSidebar] = useSidebarCollapsed();
+  const router = useRouter();
   const { unread } = useBadges();
   const { data } = useMyProfiles();
   const name = data?.[0]?.displayName ?? 'Player';
@@ -38,15 +38,16 @@ export function AppTopBar() {
           <Logo />
         </div>
 
+        {/* Back to the previous page; a fresh tab with no history goes Home. The sidebar's
+            own footer carries the collapse control. */}
         <button
           type="button"
-          onClick={toggleSidebar}
-          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          aria-expanded={!collapsed}
-          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          onClick={() => (window.history.length > 1 ? router.back() : router.push('/home'))}
+          aria-label="Go back"
+          title="Back"
           className="-ml-1 hidden size-9 items-center justify-center rounded-control border border-line text-fg-subtle transition-colors hover:border-line-strong hover:text-fg lg:inline-flex"
         >
-          <Icon name={collapsed ? 'chevron-right' : 'chevron-left'} size={16} />
+          <Icon name="chevron-left" size={16} />
         </button>
         <div className="hidden lg:block">
           <GameSwitcher />
